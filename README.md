@@ -2,7 +2,7 @@
 
 A single-screen campus canteen with a fixed menu of 20 dishes. Enter a whole-rupee budget and an item count from 1 to 20. The app picks that many different dishes with the highest total within the budget.
 
-Double-click a dish or use its lock button to reserve it on your tray. While you edit your inputs, the tray shows your locked dishes and remaining budget. Choose **Find my combo** to fill the remaining slots. Use **Another combo** to cycle through equally priced matches, or unlock each dish from the menu. **Clear locks** appears when two or more dishes are locked.
+Double-click or double-tap a dish to reserve it on your tray. You can also focus a dish with the keyboard and press Space. While you edit your inputs, the tray shows your locked dishes and remaining budget. Choose **Find my combo** to fill the remaining slots. Use **Another combo** to cycle through equally priced matches. Select a dish's visible lock to release it, or choose **Clear locks** when two or more dishes are locked.
 
 ## Run on Windows
 

@@ -230,7 +230,7 @@ function showBudgetConflict(minimum) {
 
 function showDraft() {
     if (locked.size === 0) {
-        showMessage("empty", "Double-click a dish or tap its lock.");
+        showMessage("empty", "Double-click or double-tap to lock a dish.");
         return;
     }
 

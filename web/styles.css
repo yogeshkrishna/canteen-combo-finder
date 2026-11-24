@@ -644,8 +644,9 @@ input[aria-invalid="true"] {
 }
 
 .dish {
+    position: relative;
     display: grid;
-    grid-template-columns: auto minmax(0, 1fr) auto auto;
+    grid-template-columns: auto minmax(0, 1fr) auto;
     align-items: center;
     column-gap: clamp(4px, 0.7vw, 9px);
     min-width: 0;
@@ -656,6 +657,7 @@ input[aria-invalid="true"] {
     font-size: clamp(0.88rem, 1.4vw, 1.05rem);
     font-weight: 650;
     user-select: none;
+    touch-action: manipulation;
 }
 
 .dish:last-child {
@@ -706,8 +708,14 @@ input[aria-invalid="true"] {
 }
 
 .dish.is-locked {
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
     border-color: var(--lock-line);
     background: var(--lock-paper);
+}
+
+.dish:not(.is-locked):has(.dish-lock:focus-visible) {
+    outline: 3px solid #275fa8;
+    outline-offset: -3px;
 }
 
 .dish-lock {
@@ -763,18 +771,13 @@ input[aria-invalid="true"] {
     content: "";
 }
 
-.dish-lock[aria-pressed="false"] .lock-icon::before {
-    transform: translate(2px, -1px) rotate(15deg);
-    transform-origin: bottom left;
-}
-
 .menu-message {
     grid-column: 1 / -1;
     margin: 4px 0;
     font-weight: 650;
 }
 
-.sr-only {
+.sr-only, .dish-lock[aria-pressed="false"] {
     position: absolute;
     width: 1px;
     height: 1px;
