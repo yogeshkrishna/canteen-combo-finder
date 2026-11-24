@@ -1,0 +1,32 @@
+name: Canteen container
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  smoke-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - name: Build the deployment image
+        run: docker build --tag canteen-combo-finder .
+      - name: Check the menu and locked combos
+        shell: bash
+        run: |
+          docker run --detach --rm --name canteen-smoke \
+            --env PORT=18766 --publish 127.0.0.1:18765:18766 canteen-combo-finder
+          trap 'docker logs canteen-smoke && docker stop canteen-smoke >/dev/null' EXIT
+          url=http://127.0.0.1:18765
+          curl -fsS --retry 10 --retry-connrefused --retry-delay 1 "$url/" > "$RUNNER_TEMP/canteen.html"
+          grep -Fq '<title>Canteen Combo Finder</title>' "$RUNNER_TEMP/canteen.html"
+          curl -fsS "$url/assets/stall.webp" --output /dev/null
+          curl -fsS "$url/api/menu" | jq -e '.items | length == 20'
+          query="$url/api/combo?budget=150&count=3&locked=0"
+          first=$(curl -fsS "$query")
+          jq -e '.found and .total == 150 and .left == 0 and .more and (.ids | length == 3 and index(0) != null)' <<< "$first"
+          cursor=$(jq -r '.cursor' <<< "$first")
+          curl -fsS "$query&cursor=$cursor" | jq -e --argjson first "$first" \
+            '.found and .total == $first.total and .ids != $first.ids and (.ids | length == 3 and index(0) != null)'

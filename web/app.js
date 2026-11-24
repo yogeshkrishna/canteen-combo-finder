@@ -14,17 +14,22 @@ const findButton = document.querySelector("#find-combo");
 const menuGrid = document.querySelector("#menu-grid");
 const menuTabs = document.querySelector("#menu-tabs");
 const ticket = document.querySelector("#ticket");
-const receipt = document.querySelector("#receipt");
+const receiptStatus = document.querySelector("#receipt-status");
+const trayDishes = document.querySelector("#tray-dishes");
+const clearLocks = document.querySelector("#clear-locks");
+const anotherCombo = document.querySelector("#another-combo");
 
 const formatter = new Intl.NumberFormat("en-IN");
 const rupees = (amount) => `₹${formatter.format(amount)}`;
 const rows = new Map();
+const locked = new Set();
 let menu;
 let itemLimit = Number(countInput.max);
 let maxBudget = 999999;
 let currentStall = stalls[0].id;
 let search;
 let menuRequest;
+let currentCombo;
 
 function node(tag, className, content) {
     const element = document.createElement(tag);
@@ -73,9 +78,29 @@ function renderMenu(items) {
             const picked = node("span", "picked", "✓");
             picked.setAttribute("aria-label", "On your tray");
             picked.hidden = true;
-            row.append(icon, name, picked, price);
+            const lock = node("button", "dish-lock");
+            lock.type = "button";
+            lock.setAttribute("aria-label", `Lock ${item.name}`);
+            lock.setAttribute("aria-pressed", "false");
+            lock.title = `Lock ${item.name}`;
+            const lockIcon = node("span", "lock-icon");
+            lockIcon.setAttribute("aria-hidden", "true");
+            lock.append(lockIcon);
+            lock.addEventListener("click", (event) => {
+                if (event.detail <= 1) {
+                    toggleLock(item.id);
+                }
+            });
+            row.addEventListener("dblclick", (event) => {
+                if (!lock.contains(event.target)) {
+                    toggleLock(item.id);
+                }
+            });
+            const cost = node("span", "dish-cost");
+            cost.append(picked, price);
+            row.append(icon, name, cost, lock);
             list.append(row);
-            rows.set(item.id, { row, item, picked });
+            rows.set(item.id, { row, item, picked, lock });
         }
         card.append(heading, list);
         menuGrid.append(card);
@@ -111,13 +136,38 @@ async function loadMenu() {
     await menuRequest;
 }
 
-function paintPicks(ids = []) {
+function trayPick(id) {
+    const item = rows.get(id).item;
+    const isLocked = locked.has(id);
+    const pick = node("li", "receipt-pick");
+    pick.classList.toggle("is-locked", isLocked);
+    const label = isLocked ? `${item.name}, locked` : item.name;
+    pick.setAttribute("aria-label", label);
+    pick.title = `${label} · ${rupees(item.price)}`;
+    const symbol = node("span", "receipt-symbol", item.icon);
+    symbol.setAttribute("aria-hidden", "true");
+    const name = node("span", "receipt-dish", item.name);
+    if (isLocked) {
+        const lockIcon = node("span", "lock-icon");
+        lockIcon.setAttribute("aria-hidden", "true");
+        name.prepend(lockIcon);
+    }
+    pick.append(symbol, name, node("span", "receipt-price", rupees(item.price)));
+    return pick;
+}
+
+function paintPicks(reveal = false) {
+    const ids = currentCombo?.ids ?? [...locked];
     const selected = new Set(ids);
     const selectedStalls = new Set();
-    for (const [id, { row, item, picked }] of rows) {
+    for (const [id, { row, item, picked, lock }] of rows) {
         const isPicked = selected.has(id);
-        row.classList.toggle("is-picked", isPicked);
-        picked.hidden = !isPicked;
+        const isLocked = locked.has(id);
+        row.classList.toggle("is-picked", isPicked && !isLocked);
+        row.classList.toggle("is-locked", isLocked);
+        picked.hidden = !isPicked || isLocked;
+        lock.setAttribute("aria-pressed", String(isLocked));
+        lock.title = `${isLocked ? "Unlock" : "Lock"} ${item.name}`;
         if (isPicked) {
             selectedStalls.add(item.category);
         }
@@ -126,20 +176,27 @@ function paintPicks(ids = []) {
         tab.classList.toggle("has-picks", selectedStalls.has(tab.dataset.stall));
     }
 
-    if (ids.length && !selectedStalls.has(currentStall)) {
+    trayDishes.hidden = ids.length === 0;
+    trayDishes.classList.toggle("compact-picks", ids.length > 3);
+    trayDishes.replaceChildren(...ids.map(trayPick));
+    clearLocks.hidden = locked.size < 2;
+    anotherCombo.hidden = !currentCombo?.more;
+
+    if (reveal && ids.length && !selectedStalls.has(currentStall)) {
         switchStall(rows.get(ids[0]).item.category);
     }
 }
 
 function showMessage(state, title, detail) {
     ticket.dataset.state = state;
-    receipt.replaceChildren(node("p", "receipt-message", title));
+    receiptStatus.replaceChildren(node("p", "receipt-message", title));
     if (detail) {
-        receipt.append(node("p", "receipt-detail", detail));
+        receiptStatus.append(node("p", "receipt-detail", detail));
     }
 }
 
-function showCombo(result, count) {
+function showCombo(result) {
+    currentCombo = result;
     ticket.dataset.state = "found";
     const figures = node("div", "receipt-figures");
     figures.setAttribute("aria-hidden", "true");
@@ -149,42 +206,76 @@ function showCombo(result, count) {
     spent.append(total, node("span", "receipt-caption", "total"));
     figures.append(spent, left);
     const summary = node("span", "sr-only", rupees(result.total) + " total. " + rupees(result.left) + " left.");
-    receipt.replaceChildren(summary, figures);
+    receiptStatus.replaceChildren(summary, figures);
+    paintPicks(true);
+}
 
-    if (count <= 3) {
-        const picks = node("ul", "receipt-picks");
-        for (const id of result.ids) {
-            const item = rows.get(id).item;
-            const pick = node("li", "receipt-pick");
-            pick.append(node("span", "receipt-dish", item.name),
-                node("span", "receipt-price", rupees(item.price)));
-            picks.append(pick);
-        }
-        receipt.append(picks);
-    } else {
-        receipt.append(node("p", "receipt-detail", `${count} items marked on the menu.`));
+function readBudget() {
+    const budget = Number(budgetInput.value);
+    return /^\d{1,6}$/.test(budgetInput.value) && budget <= maxBudget ? budget : null;
+}
+
+function readCount() {
+    const count = Number(countInput.value);
+    return /^\d{1,2}$/.test(countInput.value) && count >= 1 && count <= itemLimit ? count : null;
+}
+
+function showCountConflict(count) {
+    showMessage("no-match", `${count} dishes locked.`, `Set Items to ${count} or unlock a dish.`);
+}
+
+function showBudgetConflict(minimum) {
+    showMessage("no-match", `Locked dishes cost ${rupees(minimum)}.`, "Raise the budget or unlock a dish.");
+}
+
+function showDraft() {
+    if (locked.size === 0) {
+        showMessage("empty", "Double-click a dish or tap its lock.");
+        return;
     }
-    paintPicks(result.ids);
+
+    const count = readCount();
+    const budget = readBudget();
+    let total = 0;
+    for (const id of locked) {
+        total += rows.get(id).item.price;
+    }
+    if (count !== null && locked.size > count) {
+        showCountConflict(locked.size);
+    } else if (budget !== null && total > budget) {
+        showBudgetConflict(total);
+    } else {
+        const label = count === null ? `${locked.size} locked` : `${locked.size} of ${count} locked`;
+        const spent = `${rupees(total)} on tray`;
+        const detail = budget === null ? spent : `${spent} · ${rupees(budget - total)} left`;
+        showMessage("locked", label, detail);
+    }
 }
 
 function updateStepper() {
-    const count = Number(countInput.value);
-    const validCount = Number.isInteger(count) && count >= 1 && count <= itemLimit;
-    less.disabled = validCount && count === 1;
-    more.disabled = validCount && count === itemLimit;
+    const count = readCount();
+    less.disabled = count === 1;
+    more.disabled = count === itemLimit;
 }
 
 function resetResult(input) {
-    input.removeAttribute("aria-invalid");
+    input?.removeAttribute("aria-invalid");
     if (search) {
         search.abort();
         search = undefined;
         findButton.disabled = false;
+        anotherCombo.removeAttribute("aria-disabled");
     }
-    if (ticket.dataset.state !== "empty") {
-        paintPicks();
-        showMessage("empty", "Your picks will show up here.");
+    currentCombo = undefined;
+    showDraft();
+    paintPicks();
+}
+
+function toggleLock(id) {
+    if (!locked.delete(id)) {
+        locked.add(id);
     }
+    resetResult();
 }
 
 function adjustCount(amount) {
@@ -196,56 +287,77 @@ function adjustCount(amount) {
 }
 
 function invalidInput(input, message) {
-    paintPicks();
     showMessage("error", message);
     input.setAttribute("aria-invalid", "true");
     input.focus();
 }
 
-async function submitCombo(event) {
-    event.preventDefault();
+async function findCombo(cursor = 0) {
     if (search) {
         return;
     }
 
-    const budget = Number(budgetInput.value);
-    const count = Number(countInput.value);
-    if (!/^\d{1,6}$/.test(budgetInput.value) || budget > maxBudget) {
+    const budget = readBudget();
+    const count = readCount();
+    if (budget === null) {
         invalidInput(budgetInput, `Enter a whole-rupee budget from ₹0 to ${rupees(maxBudget)}.`);
         return;
     }
-    if (!/^\d{1,2}$/.test(countInput.value) || count < 1 || count > itemLimit) {
+    if (count === null) {
         invalidInput(countInput, `Choose an item count from 1 to ${itemLimit}.`);
         return;
+    }
+
+    const params = new URLSearchParams({ budget, count });
+    if (locked.size) {
+        params.set("locked", [...locked].join(","));
+    }
+    if (cursor) {
+        params.set("cursor", cursor);
     }
 
     const controller = new AbortController();
     search = controller;
     findButton.disabled = true;
-    paintPicks();
-    showMessage("loading", "Checking the menu…");
+    anotherCombo.setAttribute("aria-disabled", "true");
+    if (!cursor) {
+        currentCombo = undefined;
+        paintPicks();
+        showMessage("loading", "Checking the menu…");
+    }
 
     try {
         await loadMenu();
-        const result = await fetchJson(`/api/combo?budget=${budget}&count=${count}`, controller.signal);
+        const result = await fetchJson(`/api/combo?${params}`, controller.signal);
         if (controller.signal.aborted) {
             return;
         }
         if (result.found) {
-            showCombo(result, count);
+            showCombo(result);
+        } else if (result.reason === "locked-count") {
+            showCountConflict(result.lockedCount);
+        } else if (result.reason === "locked-budget") {
+            showBudgetConflict(result.minimum);
         } else {
             const subject = count === 1 ? "1 item starts" : `${count} items start`;
-            showMessage("no-match", `${subject} at ${rupees(result.minimum)}.`,
+            const title = locked.size ? `This tray needs at least ${rupees(result.minimum)}.`
+                : `${subject} at ${rupees(result.minimum)}.`;
+            showMessage("no-match", title,
                 "Try a higher budget or fewer items.");
         }
     } catch {
         if (!controller.signal.aborted) {
-            showMessage("error", "Couldn’t reach the canteen.", "Try Find my combo again.");
+            if (cursor) {
+                showMessage("error", "Couldn’t load another combo. Try again.");
+            } else {
+                showMessage("error", "Couldn’t reach the canteen.", "Try Find my combo again.");
+            }
         }
     } finally {
         if (search === controller) {
             search = undefined;
             findButton.disabled = false;
+            anotherCombo.removeAttribute("aria-disabled");
         }
     }
 }
@@ -257,7 +369,20 @@ countInput.addEventListener("input", () => {
 });
 less.addEventListener("click", () => adjustCount(-1));
 more.addEventListener("click", () => adjustCount(1));
-form.addEventListener("submit", submitCombo);
+form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    findCombo();
+});
+clearLocks.addEventListener("click", () => {
+    locked.clear();
+    resetResult();
+    findButton.focus({ preventScroll: true });
+});
+anotherCombo.addEventListener("click", () => {
+    if (currentCombo?.more) {
+        findCombo(currentCombo.cursor);
+    }
+});
 updateStepper();
 loadMenu().catch(() => {
     menuGrid.replaceChildren(node("p", "menu-message", "The menu couldn’t load. Try Find my combo to reconnect."));

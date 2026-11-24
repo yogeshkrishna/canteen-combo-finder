@@ -1,7 +1,5 @@
 #include "canteen.h"
 
-#include <string.h>
-
 const MenuItem menu[MENU_SIZE] = {
     {"Samosa",           "snacks", "🥟", 20},
     {"Veg Puff",         "snacks", "🥐", 30},
@@ -27,56 +25,68 @@ const MenuItem menu[MENU_SIZE] = {
 
 typedef struct {
     int budget;
-    int count;
-    int picked[MENU_SIZE];
-    Combo *best;
+    int available[MENU_SIZE];
+    int available_count;
+    uint32_t cursor;
+    int best_total;
+    int best_count;
+    uint32_t first;
+    uint32_t next;
 } ComboSearch;
 
-static void search_combos(ComboSearch *search, int start, int depth, int total) {
-    int remaining = search->count - depth;
+uint32_t item_bit(int id) {
+    // Earlier dishes have higher bits, so search order is descending mask order.
+    return UINT32_C(1) << (MENU_SIZE - 1 - id);
+}
+
+static void record_combo(ComboSearch *search, int total, uint32_t items) {
+    if (total < search->best_total) {
+        return;
+    }
+    if (total > search->best_total) {
+        search->best_total = total;
+        search->best_count = 0;
+        search->first = items;
+        search->next = 0;
+    }
+    ++search->best_count;
+    if (items < search->cursor && search->next == 0) {
+        search->next = items;
+    }
+}
+
+static void search_combos(ComboSearch *search, int start, int remaining, int total, uint32_t items) {
     if (remaining == 0) {
-        if (total > search->best->total) {
-            search->best->total = total;
-            memcpy(search->best->item_ids, search->picked,
-                   (size_t)search->count * sizeof search->picked[0]);
-        }
+        record_combo(search, total, items);
         return;
     }
 
     // Keep enough items available to complete the combo.
-    for (int id = start; id <= MENU_SIZE - remaining; ++id) {
+    for (int index = start; index <= search->available_count - remaining; ++index) {
+        int id = search->available[index];
         int next_total = total + menu[id].price;
         if (next_total > search->budget) {
             continue;
         }
-        search->picked[depth] = id;
-        search_combos(search, id + 1, depth + 1, next_total);
-        if (search->best->total == search->budget) {
+        search_combos(search, index + 1, remaining - 1, next_total, items | item_bit(id));
+        // An exact price is optimal. Keep looking only if the next tied combo is still unknown.
+        if (search->best_total == search->budget && search->best_count > 1 &&
+                (search->cursor == 0 || search->next != 0)) {
             return;
         }
     }
 }
 
-bool find_combo(int budget, int count, Combo *best) {
-    *best = (Combo){.total = -1};
-    if (budget < 0 || budget > MAX_BUDGET || count < 1 || count > MENU_SIZE) {
-        return false;
-    }
-
-    ComboSearch search = {.budget = budget, .count = count, .best = best};
-    search_combos(&search, 0, 0, 0);
-    return best->total >= 0;
-}
-
-int minimum_budget(int count) {
+static int cheapest_items(const ComboSearch *search, int count) {
     int prices[MENU_SIZE];
-    for (int index = 0; index < MENU_SIZE; ++index) {
+    for (int index = 0; index < search->available_count; ++index) {
+        int price = menu[search->available[index]].price;
         int position = index;
-        while (position > 0 && prices[position - 1] > menu[index].price) {
+        while (position > 0 && prices[position - 1] > price) {
             prices[position] = prices[position - 1];
             --position;
         }
-        prices[position] = menu[index].price;
+        prices[position] = price;
     }
 
     int total = 0;
@@ -84,4 +94,38 @@ int minimum_budget(int count) {
         total += prices[index];
     }
     return total;
+}
+
+Combo find_combo(int budget, int count, uint32_t locked, uint32_t cursor) {
+    Combo result = {0};
+    ComboSearch search = {.budget = budget, .cursor = cursor, .best_total = -1};
+    int locked_total = 0;
+    for (int id = 0; id < MENU_SIZE; ++id) {
+        if (locked & item_bit(id)) {
+            locked_total += menu[id].price;
+            ++result.locked_count;
+        } else {
+            search.available[search.available_count++] = id;
+        }
+    }
+
+    int remaining = count - result.locked_count;
+    if (remaining < 0) {
+        result.status = COMBO_LOCK_COUNT;
+    } else if (locked_total > budget) {
+        result.status = COMBO_LOCK_BUDGET;
+        result.minimum = locked_total;
+    } else {
+        search_combos(&search, 0, remaining, locked_total, locked);
+        if (search.best_total < 0) {
+            result.status = COMBO_NO_MATCH;
+            result.minimum = locked_total + cheapest_items(&search, remaining);
+        } else {
+            result.status = COMBO_FOUND;
+            result.total = search.best_total;
+            result.items = search.next ? search.next : search.first;
+            result.more = search.best_count > 1;
+        }
+    }
+    return result;
 }

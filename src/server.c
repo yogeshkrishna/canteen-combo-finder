@@ -128,17 +128,55 @@ static bool read_int(const char *text, int minimum, int maximum, int *value, con
     return true;
 }
 
-static bool read_combo_query(const char *query, int *budget, int *count) {
-    *budget = -1;
-    *count = -1;
+static bool read_locked(const char *text, uint32_t *locked, const char **after) {
+    for (;;) {
+        int id;
+        const char *end;
+        if (!read_int(text, 0, MENU_SIZE - 1, &id, &end)) {
+            return false;
+        }
+        uint32_t bit = item_bit(id);
+        if ((*locked & bit) != 0) {
+            return false;
+        }
+        *locked |= bit;
+
+        if (*end == ',') {
+            text = end + 1;
+        } else if (strncmp(end, "%2C", 3) == 0 || strncmp(end, "%2c", 3) == 0) {
+            text = end + 3;
+        } else {
+            *after = end;
+            return true;
+        }
+    }
+}
+
+typedef struct {
+    int budget;
+    int count;
+    int cursor;
+    uint32_t locked;
+} ComboQuery;
+
+static bool read_combo_query(const char *query, ComboQuery *options) {
+    *options = (ComboQuery){.budget = -1, .count = -1};
     while (query != NULL) {
         const char *end;
-        if (strncmp(query, "budget=", 7) == 0 && *budget == -1) {
-            if (!read_int(query + 7, 0, MAX_BUDGET, budget, &end)) {
+        if (strncmp(query, "budget=", 7) == 0 && options->budget == -1) {
+            if (!read_int(query + 7, 0, MAX_BUDGET, &options->budget, &end)) {
                 return false;
             }
-        } else if (strncmp(query, "count=", 6) == 0 && *count == -1) {
-            if (!read_int(query + 6, 1, MENU_SIZE, count, &end)) {
+        } else if (strncmp(query, "count=", 6) == 0 && options->count == -1) {
+            if (!read_int(query + 6, 1, MENU_SIZE, &options->count, &end)) {
+                return false;
+            }
+        } else if (strncmp(query, "locked=", 7) == 0 && options->locked == 0) {
+            if (!read_locked(query + 7, &options->locked, &end)) {
+                return false;
+            }
+        } else if (strncmp(query, "cursor=", 7) == 0 && options->cursor == 0) {
+            if (!read_int(query + 7, 1, MENU_MASK, &options->cursor, &end)) {
                 return false;
             }
         } else {
@@ -153,34 +191,44 @@ static bool read_combo_query(const char *query, int *budget, int *count) {
         }
         query = end + 1;
     }
-    return *budget >= 0 && *count >= 1;
+    return options->budget >= 0 && options->count >= 1;
 }
 
 static void send_combo(Socket socket, const char *query) {
-    int budget, count;
-    if (!read_combo_query(query, &budget, &count)) {
-        send_json(socket, "400 Bad Request", "{\"error\":\"Enter a whole-rupee budget and a valid item count.\"}");
+    ComboQuery options;
+    if (!read_combo_query(query, &options)) {
+        send_json(socket, "400 Bad Request", "{\"error\":\"Invalid budget, item count, or locked item IDs.\"}");
         return;
     }
 
     char json[256];
-    Combo combo;
-    if (find_combo(budget, count, &combo)) {
+    Combo combo = find_combo(options.budget, options.count, options.locked, (uint32_t)options.cursor);
+    if (combo.status == COMBO_FOUND) {
         int length = snprintf(json, sizeof json,
-            "{\"found\":true,\"total\":%d,\"left\":%d,\"ids\":[", combo.total, budget - combo.total);
-        for (int index = 0; index < count; ++index) {
-            length += snprintf(json + length, sizeof json - (size_t)length,
-                "%s%d", index == 0 ? "" : ",", combo.item_ids[index]);
+            "{\"found\":true,\"total\":%d,\"left\":%d,\"more\":%s,\"cursor\":%u,\"ids\":[",
+            combo.total, options.budget - combo.total, combo.more ? "true" : "false", (unsigned)combo.items);
+        const char *separator = "";
+        for (int id = 0; id < MENU_SIZE; ++id) {
+            if (combo.items & item_bit(id)) {
+                length += snprintf(json + length, sizeof json - (size_t)length, "%s%d", separator, id);
+                separator = ",";
+            }
         }
         memcpy(json + length, "]}", 3);
+    } else if (combo.status == COMBO_LOCK_COUNT) {
+        snprintf(json, sizeof json, "{\"found\":false,\"reason\":\"locked-count\",\"lockedCount\":%d}",
+            combo.locked_count);
+    } else if (combo.status == COMBO_LOCK_BUDGET) {
+        snprintf(json, sizeof json, "{\"found\":false,\"reason\":\"locked-budget\",\"minimum\":%d}",
+            combo.minimum);
     } else {
-        snprintf(json, sizeof json, "{\"found\":false,\"minimum\":%d}", minimum_budget(count));
+        snprintf(json, sizeof json, "{\"found\":false,\"minimum\":%d}", combo.minimum);
     }
     send_json(socket, "200 OK", json);
 }
 
 static void handle_request(Socket socket) {
-    char request[4096] = "";
+    char request[16384] = "";
     size_t length = 0;
     while (strstr(request, "\r\n\r\n") == NULL && length + 1 < sizeof request) {
         int received = (int)recv(socket, request + length, (int)(sizeof request - length - 1), 0);
@@ -240,7 +288,7 @@ static void set_client_timeouts(Socket socket) {
     setsockopt(socket, SOL_SOCKET, SO_SNDTIMEO, (const char *)&timeout, sizeof timeout);
 }
 
-static int serve(int port) {
+static int serve(int port, bool bind_all) {
     Socket server = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     if (server == INVALID_SOCKET) {
         fputs("Could not create the canteen server socket.\n", stderr);
@@ -254,14 +302,14 @@ static int serve(int port) {
     struct sockaddr_in address = {0};
     address.sin_family = AF_INET;
     address.sin_port = htons((unsigned short)port);
-    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    address.sin_addr.s_addr = htonl(bind_all ? INADDR_ANY : INADDR_LOOPBACK);
     if (bind(server, (const struct sockaddr *)&address, sizeof address) != 0 || listen(server, 16) != 0) {
         fprintf(stderr, "Could not listen on port %d. Try another port.\n", port);
         close_socket(server);
         return 1;
     }
 
-    printf("Canteen Combo Finder is open at http://127.0.0.1:%d/\n", port);
+    printf("Canteen Combo Finder is open at http://%s:%d/\n", bind_all ? "0.0.0.0" : "127.0.0.1", port);
     fflush(stdout);
     for (;;) {
         Socket client = accept(server, NULL, NULL);
@@ -277,13 +325,23 @@ static int serve(int port) {
     return 1;
 }
 
+#ifndef _WIN32
+static void stop_server(int signum) {
+    (void)signum;
+    _Exit(EXIT_SUCCESS);
+}
+#endif
+
 int main(int argc, char **argv) {
     int port = 8765;
+    const char *port_setting = argc == 2 ? argv[1] : getenv("PORT");
     const char *end;
-    if (argc > 2 || (argc == 2 && (!read_int(argv[1], 1, 65535, &port, &end) || *end != '\0'))) {
-        fputs("Usage: canteen [port]\n", stderr);
+    if (argc > 2 || (port_setting != NULL && (!read_int(port_setting, 1, 65535, &port, &end) || *end != '\0'))) {
+        fputs("Use a port number from 1 to 65535 in PORT or as a command-line argument.\n", stderr);
         return 1;
     }
+    const char *bind_setting = getenv("CANTEEN_BIND_ALL");
+    bool bind_all = bind_setting != NULL && strcmp(bind_setting, "1") == 0;
 
 #ifdef _WIN32
     WSADATA winsock;
@@ -293,8 +351,9 @@ int main(int argc, char **argv) {
     }
 #else
     signal(SIGPIPE, SIG_IGN);
+    signal(SIGTERM, stop_server);
 #endif
-    int status = serve(port);
+    int status = serve(port, bind_all);
 #ifdef _WIN32
     WSACleanup();
 #endif

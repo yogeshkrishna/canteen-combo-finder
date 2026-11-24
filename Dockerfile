@@ -1,0 +1,14 @@
+FROM alpine:3.23 AS build
+RUN apk add --no-cache build-base
+WORKDIR /build
+COPY src/ ./
+RUN cc -std=c17 -O2 -Wall -Wextra -Wpedantic -Werror server.c canteen.c -o /canteen
+
+FROM alpine:3.23
+WORKDIR /app
+COPY --from=build /canteen ./canteen
+COPY web/ ./web/
+ENV CANTEEN_BIND_ALL=1 PORT=8765
+USER 65534:65534
+EXPOSE 8765
+CMD ["./canteen"]

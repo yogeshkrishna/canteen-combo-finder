@@ -59,10 +59,19 @@
                 <section class="ticket" id="ticket" aria-labelledby="ticket-heading" data-state="empty">
                     <div class="ticket-header">
                         <h2 id="ticket-heading">On your tray</h2>
-                        <span class="tray-icon" aria-hidden="true">🍽️</span>
+                        <div class="ticket-actions">
+                            <button class="tray-button" id="clear-locks" type="button" hidden>Clear locks</button>
+                            <span class="tray-icon" aria-hidden="true">🍽️</span>
+                        </div>
                     </div>
-                    <div id="receipt" class="receipt" role="status" aria-atomic="true">
-                        <p class="receipt-message">Your picks will show up here.</p>
+                    <div class="receipt">
+                        <div class="receipt-summary">
+                            <div id="receipt-status" role="status" aria-atomic="true">
+                                <p class="receipt-message">Double-click a dish or tap its lock.</p>
+                            </div>
+                            <button class="tray-button" id="another-combo" type="button" hidden>Another combo</button>
+                        </div>
+                        <ul id="tray-dishes" class="receipt-picks" aria-label="Tray dishes" hidden></ul>
                     </div>
                 </section>
             </section>

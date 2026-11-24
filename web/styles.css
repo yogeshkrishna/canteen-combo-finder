@@ -15,6 +15,8 @@
     --berry: #b92d42;
     --yellow: #ffd476;
     --mint: #e4f5d9;
+    --lock-paper: #fff0bf;
+    --lock-line: #987034;
     --gap: clamp(12px, 2.2vh, 20px);
     --edge: clamp(14px, 3vw, 38px);
     --radius: 21px;
@@ -23,6 +25,14 @@
 
 *, *::before, *::after {
     box-sizing: border-box;
+}
+
+html, body {
+    overscroll-behavior: none;
+}
+
+html {
+    background-color: var(--paper);
 }
 
 body {
@@ -350,6 +360,37 @@ input[aria-invalid="true"] {
     letter-spacing: -0.046em;
 }
 
+.ticket-actions {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+}
+
+.tray-button {
+    min-height: 29px;
+    padding: 3px 9px;
+    border: 1px solid #698255;
+    border-radius: 8px;
+    background: #f6fbed;
+    color: #304a2a;
+    font-size: 0.875rem;
+    font-weight: 750;
+    white-space: nowrap;
+}
+
+.tray-button:hover {
+    background: #eff6d4;
+}
+
+.tray-button[aria-disabled="true"] {
+    opacity: 0.65;
+    cursor: wait;
+}
+
+.tray-button[hidden], .receipt-picks[hidden] {
+    display: none;
+}
+
 .tray-icon {
     display: grid;
     place-items: center;
@@ -369,6 +410,18 @@ input[aria-invalid="true"] {
 
 .receipt {
     align-self: center;
+    min-width: 0;
+}
+
+.receipt-summary {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 4px 8px;
+}
+
+#receipt-status {
+    flex: 1 1 auto;
     min-width: 0;
 }
 
@@ -446,7 +499,40 @@ input[aria-invalid="true"] {
     font-weight: 650;
 }
 
-.receipt-price {
+.receipt-pick.is-locked {
+    border-color: var(--lock-line);
+    background: var(--lock-paper);
+}
+
+.receipt-dish {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+}
+
+.receipt-price, .receipt-symbol {
+    display: none;
+}
+
+.receipt-picks.compact-picks {
+    display: grid;
+    grid-template-columns: repeat(10, minmax(0, 26px));
+    gap: 4px;
+}
+
+.compact-picks .receipt-pick {
+    display: grid;
+    place-items: center;
+    height: 25px;
+    padding: 0;
+}
+
+.compact-picks .receipt-symbol {
+    display: inline;
+    font-family: "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif;
+}
+
+.compact-picks .receipt-dish, .compact-picks .receipt-price {
     display: none;
 }
 
@@ -569,6 +655,7 @@ input[aria-invalid="true"] {
     border-radius: 8px;
     font-size: clamp(0.88rem, 1.4vw, 1.05rem);
     font-weight: 650;
+    user-select: none;
 }
 
 .dish:last-child {
@@ -579,6 +666,7 @@ input[aria-invalid="true"] {
     display: grid;
     place-items: center;
     width: clamp(25px, 3.9vh, 40px);
+    max-height: 100%;
     aspect-ratio: 1;
     border-radius: 34%;
     background: color-mix(in srgb, var(--stall-color) 62%, #fff9ed);
@@ -592,8 +680,14 @@ input[aria-invalid="true"] {
     white-space: nowrap;
 }
 
+.dish-cost {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    white-space: nowrap;
+}
+
 .dish-price {
-    grid-column: 4;
     font-weight: 800;
     white-space: nowrap;
     font-variant-numeric: tabular-nums;
@@ -609,6 +703,69 @@ input[aria-invalid="true"] {
     border-color: #6d9768;
     background: #e4f5dd;
     animation: mark-pick 420ms ease-out;
+}
+
+.dish.is-locked {
+    border-color: var(--lock-line);
+    background: var(--lock-paper);
+}
+
+.dish-lock {
+    display: grid;
+    place-items: center;
+    width: clamp(24px, 3.9vh, 32px);
+    height: clamp(20px, 3.7vh, 30px);
+    max-height: 100%;
+    padding: 0;
+    border: 1px solid transparent;
+    border-radius: 7px;
+    background: transparent;
+    color: #72494b;
+    transition: background-color 150ms ease, transform 150ms ease;
+}
+
+.dish-lock:hover, .dish-lock:focus-visible {
+    border-color: var(--line);
+    background: #fffaf1;
+    outline-offset: 0;
+}
+
+.dish-lock[aria-pressed="true"] {
+    border-color: var(--lock-line);
+    background: #ffe1a0;
+    color: #5d3f20;
+}
+
+.dish-lock:active {
+    transform: scale(0.92);
+}
+
+.lock-icon {
+    position: relative;
+    display: inline-block;
+    flex: 0 0 auto;
+    width: 11px;
+    height: 8px;
+    margin-top: 4px;
+    border: 1.5px solid currentColor;
+    border-radius: 2px;
+}
+
+.lock-icon::before {
+    position: absolute;
+    bottom: 100%;
+    left: 1px;
+    width: 7px;
+    height: 6px;
+    border: 1.5px solid currentColor;
+    border-bottom: 0;
+    border-radius: 5px 5px 0 0;
+    content: "";
+}
+
+.dish-lock[aria-pressed="false"] .lock-icon::before {
+    transform: translate(2px, -1px) rotate(15deg);
+    transform-origin: bottom left;
 }
 
 .menu-message {
@@ -652,8 +809,8 @@ input[aria-invalid="true"] {
     to { background: #e4f5dd; transform: scale(1); }
 }
 
-@media (min-width: 1040px) and (min-height: 810px) {
-    .receipt:has(.receipt-picks) {
+@media (min-width: 1100px) and (min-height: 830px) {
+    .receipt:has(.receipt-picks:not([hidden])) {
         align-self: start;
     }
 
@@ -684,6 +841,18 @@ input[aria-invalid="true"] {
     .hero p { margin-top: 8px; }
     .combo-form { padding: 13px; }
     .ticket { padding: 13px; }
+}
+
+@media (min-width: 841px) and (min-height: 516px) and (max-height: 600px) {
+    .hero { height: clamp(106px, 22vh, 132px); padding-block: 8px; }
+    .hero h1 { font-size: clamp(2rem, 3.8vw, 2.9rem); }
+    .hero p { font-size: 0.9rem; }
+    .combo-form { padding-block: 9px 11px; }
+    .ticket { padding: 9px 11px; gap: 7px; }
+    .tray-button { min-height: 24px; padding: 1px 6px; }
+    .receipt-picks { margin-top: 5px; }
+    .receipt-pick { padding: 1px 5px; }
+    .compact-picks .receipt-pick { height: 22px; }
 }
 
 @media (max-width: 840px), (max-height: 515px) {
@@ -797,6 +966,7 @@ input[aria-invalid="true"] {
     }
 
     .ticket-header { padding-bottom: 4px; }
+    .tray-button { min-height: 26px; padding: 2px 7px; font-size: 0.84rem; }
     .receipt-message { font-size: 0.99rem; }
     .receipt-total { font-size: clamp(1.37rem, 3.5vh, 2.2rem); }
     .receipt-left { padding: 2px 6px; }
@@ -822,7 +992,12 @@ input[aria-invalid="true"] {
     .receipt-picks { gap: 2px 4px; }
     .receipt-pick { padding: 0 4px; font-size: 0.8rem; line-height: 1.25; }
     .market { gap: 5px; }
-    .dish-icon { width: 21px; font-size: 0.86rem; }
+    .dish-icon { width: 20px; font-size: 0.86rem; }
+    .dish-lock { height: 18px; }
+}
+
+@media (max-height: 700px) and (max-width: 840px) {
+    .compact-picks .receipt-pick { height: 22px; }
 }
 
 @media (max-height: 515px) and (min-width: 560px) {
@@ -851,11 +1026,11 @@ input[aria-invalid="true"] {
     .page { padding-block: 5px; }
     .brand-mark { width: 29px; }
     .builder { gap: 6px; }
-    .hero { height: 54px; }
+    .hero { height: 40px; }
     .hero-copy { width: 69%; }
-    .hero h1 { font-size: 1.35rem; white-space: nowrap; }
+    .hero h1 { font-size: 1.28rem; white-space: nowrap; }
     .hero p { display: none; }
-    .combo-form { gap: 5px; padding-block: 5px 8px; }
+    .combo-form { gap: 4px; padding-block: 4px 7px; }
     .money-input, .stepper, .find-button { height: 30px; min-height: 30px; }
     .ticket { gap: 4px; padding-block: 4px; }
     .ticket-header h2 { font-size: 1rem; }
@@ -864,8 +1039,30 @@ input[aria-invalid="true"] {
     .receipt-total { font-size: 1.35rem; }
     .receipt-caption { font-size: 0.82rem; }
     .receipt-left { font-size: 0.8rem; }
+    .receipt-detail { margin-top: 3px; font-size: 0.8rem; }
     .receipt-picks { gap: 2px 4px; margin-top: 4px; }
     .receipt-pick { padding: 0 4px; font-size: 0.8rem; line-height: 1.25; }
+
+    .receipt-picks:has(.receipt-pick:nth-child(2)) {
+        display: grid;
+        grid-template-columns: repeat(10, minmax(0, 24px));
+    }
+
+    .receipt-picks:has(.receipt-pick:nth-child(2)) .receipt-pick {
+        display: grid;
+        place-items: center;
+        height: 18px;
+        padding: 0;
+    }
+
+    .receipt-picks:has(.receipt-pick:nth-child(2)) .receipt-symbol { display: inline; }
+    .receipt-picks:has(.receipt-pick:nth-child(2)) .receipt-dish { display: none; }
+}
+
+@media (max-height: 630px) and (max-width: 840px), (max-height: 355px) and (min-width: 560px) {
+    .tray-button { min-height: 22px; padding: 1px 5px; font-size: 0.78rem; }
+    .receipt-picks.compact-picks { gap: 2px; margin-top: 3px; }
+    .compact-picks .receipt-pick { height: 18px; font-size: 0.76rem; }
 }
 
 @media (prefers-reduced-motion: reduce) {
