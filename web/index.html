@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="description" content="Find a campus canteen combo for your budget and item count.">
+    <meta name="theme-color" content="#fff8ec">
+    <title>Canteen Combo Finder</title>
+    <link rel="icon" type="image/webp" href="/assets/stall.webp">
+    <link rel="stylesheet" href="/styles.css">
+    <script src="/app.js" defer></script>
+</head>
+<body>
+    <div class="awning" aria-hidden="true"></div>
+    <div class="page">
+        <header class="masthead">
+            <div class="brand-mark" aria-hidden="true">🍴</div>
+            <span class="wordmark">Canteen Combo Finder</span>
+        </header>
+
+        <main class="workspace">
+            <section class="builder" aria-labelledby="builder-heading">
+                <div class="hero">
+                    <div class="hero-copy">
+                        <h1 id="builder-heading">Build a <em>combo.</em></h1>
+                        <p>Find the closest total within your budget.</p>
+                    </div>
+                    <div class="hero-picture" aria-hidden="true">
+                        <span class="hero-sparkle">✦</span>
+                        <img src="/assets/stall.webp" alt="" width="512" height="512">
+                    </div>
+                </div>
+
+                <form class="combo-form" id="combo-form" novalidate>
+                    <div class="fields">
+                        <div class="field">
+                            <label for="budget">Budget <span class="sr-only">in rupees</span></label>
+                            <div class="money-input">
+                                <span aria-hidden="true">₹</span>
+                                <input id="budget" name="budget" type="text" inputmode="numeric"
+                                       maxlength="6" value="150" required autocomplete="off">
+                            </div>
+                        </div>
+                        <div class="field">
+                            <label for="count">Items</label>
+                            <div class="stepper">
+                                <button id="less" type="button" aria-label="One fewer item">−</button>
+                                <input id="count" name="count" type="number" inputmode="numeric"
+                                       min="1" max="20" step="1" value="3" required autocomplete="off">
+                                <button id="more" type="button" aria-label="One more item">+</button>
+                            </div>
+                        </div>
+                    </div>
+                    <button id="find-combo" class="find-button" type="submit">
+                        <span aria-hidden="true">✦</span> Find my combo
+                    </button>
+                </form>
+
+                <section class="ticket" id="ticket" aria-labelledby="ticket-heading" data-state="empty">
+                    <div class="ticket-header">
+                        <h2 id="ticket-heading">On your tray</h2>
+                        <span class="tray-icon" aria-hidden="true">🍽️</span>
+                    </div>
+                    <div id="receipt" class="receipt" role="status" aria-atomic="true">
+                        <p class="receipt-message">Your picks will show up here.</p>
+                    </div>
+                </section>
+            </section>
+
+            <section class="market" aria-labelledby="menu-heading">
+                <div class="market-heading">
+                    <h2 id="menu-heading">Canteen menu</h2>
+                    <span class="menu-count" id="menu-count">20 items</span>
+                </div>
+                <div class="menu-tabs" id="menu-tabs" aria-label="Menu sections"></div>
+                <div class="menu-grid" id="menu-grid">
+                    <p class="menu-message" role="status">Opening the menu…</p>
+                </div>
+            </section>
+        </main>
+    </div>
+</body>
+</html>
