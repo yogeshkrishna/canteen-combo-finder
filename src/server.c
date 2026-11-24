@@ -194,15 +194,60 @@ static bool read_combo_query(const char *query, ComboQuery *options) {
     return options->budget >= 0 && options->count >= 1;
 }
 
-static void send_combo(Socket socket, const char *query) {
+static void send_knapsack(Socket socket, const KnapsackTable *table, const Combo *combo) {
+    // A uint32_t takes at most ten decimal digits. Leave room for separators and metadata.
+    size_t capacity = 128 + (size_t)table->rows * (table->columns * 11u + 3u);
+    char *json = malloc(capacity);
+    if (json == NULL) {
+        send_json(socket, "500 Internal Server Error", "{\"error\":\"Cannot prepare the knapsack table.\"}");
+        return;
+    }
+
+    char best[16] = "null";
+    if (combo->status == COMBO_FOUND) {
+        snprintf(best, sizeof best, "%d", combo->total - table->locked_total);
+    }
+    size_t length = (size_t)snprintf(json, capacity,
+        "{\"lockedTotal\":%d,\"step\":%d,\"best\":%s,\"minimum\":%d,\"ways\":[",
+        table->locked_total, table->step, best, combo->minimum);
+    for (int row = 0; row < table->rows; ++row) {
+        if (row > 0) {
+            json[length++] = ',';
+        }
+        json[length++] = '[';
+        for (int column = 0; column < table->columns; ++column) {
+            uint32_t ways = table->ways[(size_t)row * table->columns + column];
+            length += (size_t)snprintf(json + length, capacity - length,
+                "%s%u", column == 0 ? "" : ",", (unsigned)ways);
+        }
+        json[length++] = ']';
+    }
+    memcpy(json + length, "]}", 3);
+    send_json(socket, "200 OK", json);
+    free(json);
+}
+
+static void send_combo(Socket socket, const char *query, bool include_table) {
     ComboQuery options;
     if (!read_combo_query(query, &options)) {
         send_json(socket, "400 Bad Request", "{\"error\":\"Invalid budget, item count, or locked item IDs.\"}");
         return;
     }
 
+    KnapsackTable table;
+    Combo combo = find_combo(options.budget, options.count, options.locked, (uint32_t)options.cursor,
+                             include_table ? &table : NULL);
+    if (combo.status == COMBO_OUT_OF_MEMORY) {
+        send_json(socket, "500 Internal Server Error", "{\"error\":\"Cannot calculate the combo.\"}");
+        return;
+    }
+    if (include_table && table.ways != NULL) {
+        send_knapsack(socket, &table, &combo);
+        free(table.ways);
+        return;
+    }
+
     char json[256];
-    Combo combo = find_combo(options.budget, options.count, options.locked, (uint32_t)options.cursor);
     if (combo.status == COMBO_FOUND) {
         int length = snprintf(json, sizeof json,
             "{\"found\":true,\"total\":%d,\"left\":%d,\"more\":%s,\"cursor\":%u,\"ids\":[",
@@ -266,7 +311,11 @@ static void handle_request(Socket socket) {
         return;
     }
     if (strcmp(path, "/api/combo") == 0) {
-        send_combo(socket, query);
+        send_combo(socket, query, false);
+        return;
+    }
+    if (strcmp(path, "/api/knapsack") == 0) {
+        send_combo(socket, query, true);
         return;
     }
     for (size_t index = 0; index < sizeof assets / sizeof assets[0]; ++index) {

@@ -11,8 +11,20 @@ const countInput = document.querySelector("#count");
 const less = document.querySelector("#less");
 const more = document.querySelector("#more");
 const findButton = document.querySelector("#find-combo");
+const market = document.querySelector("#market");
+const marketHeading = document.querySelector("#menu-heading");
+const marketToggle = document.querySelector("#menu-count");
 const menuGrid = document.querySelector("#menu-grid");
 const menuTabs = document.querySelector("#menu-tabs");
+const knapsackPanel = document.querySelector("#knapsack-panel");
+const knapsackHeader = document.querySelector("#knapsack-header");
+const knapsackCount = document.querySelector("#knapsack-count");
+const knapsackBudget = document.querySelector("#knapsack-budget");
+const knapsackResultLabel = document.querySelector("#knapsack-result-label");
+const knapsackResultPrice = document.querySelector("#knapsack-result-price");
+const knapsackStatus = document.querySelector("#knapsack-status");
+const knapsackScroll = document.querySelector("#knapsack-scroll");
+const knapsackKey = document.querySelector("#knapsack-key");
 const ticket = document.querySelector("#ticket");
 const receiptStatus = document.querySelector("#receipt-status");
 const trayDishes = document.querySelector("#tray-dishes");
@@ -30,6 +42,7 @@ let currentStall = stalls[0].id;
 let search;
 let menuRequest;
 let currentCombo;
+let knapsackRequest;
 
 function node(tag, className, content) {
     const element = document.createElement(tag);
@@ -127,7 +140,9 @@ async function loadMenu() {
             itemLimit = menu.length;
             maxBudget = data.maxBudget;
             countInput.max = itemLimit;
-            document.querySelector("#menu-count").textContent = `${itemLimit} items`;
+            if (knapsackPanel.hidden) {
+                marketToggle.textContent = `${itemLimit} items`;
+            }
             updateStepper();
         }).finally(() => {
             menuRequest = undefined;
@@ -208,6 +223,7 @@ function showCombo(result) {
     const summary = node("span", "sr-only", rupees(result.total) + " total. " + rupees(result.left) + " left.");
     receiptStatus.replaceChildren(summary, figures);
     paintPicks(true);
+    revealKnapsackHit();
 }
 
 function readBudget() {
@@ -218,6 +234,148 @@ function readBudget() {
 function readCount() {
     const count = Number(countInput.value);
     return /^\d{1,2}$/.test(countInput.value) && count >= 1 && count <= itemLimit ? count : null;
+}
+
+function comboParams(budget, count) {
+    const params = new URLSearchParams({ budget, count });
+    if (locked.size) {
+        params.set("locked", [...locked].join(","));
+    }
+    return params;
+}
+
+function showKnapsackStatus(message) {
+    knapsackStatus.textContent = message;
+    knapsackStatus.hidden = false;
+    knapsackHeader.hidden = true;
+    knapsackScroll.hidden = true;
+    knapsackKey.hidden = true;
+}
+
+function revealKnapsackHit() {
+    if (knapsackPanel.hidden || knapsackScroll.hidden) {
+        return;
+    }
+    const hit = knapsackScroll.querySelector(".knapsack-hit");
+    if (hit) {
+        const cell = hit.getBoundingClientRect();
+        const frame = knapsackScroll.getBoundingClientRect();
+        const left = knapsackScroll.scrollLeft + cell.right - frame.left - knapsackScroll.clientWidth;
+        const top = knapsackScroll.scrollTop + cell.bottom - frame.top - knapsackScroll.clientHeight;
+        knapsackScroll.scrollTo(Math.max(0, left), Math.max(0, top));
+    }
+}
+
+function renderKnapsack(report, budget) {
+    const extra = report.ways.length - 1;
+    const hasBest = report.best !== null;
+    const dishCount = extra === 1 ? "1 dish" : `${extra} dishes`;
+    knapsackCount.textContent = report.lockedTotal ? `${dishCount} to add` : dishCount;
+    const capacity = rupees(budget - report.lockedTotal);
+    knapsackBudget.textContent = report.lockedTotal ? `${capacity} after locks` : `${capacity} budget`;
+    knapsackResultLabel.textContent = hasBest ? "Best subtotal" : "Minimum budget";
+    knapsackResultPrice.textContent = rupees(hasBest ? report.best : report.minimum);
+    knapsackHeader.dataset.best = String(hasBest);
+    knapsackKey.dataset.best = String(hasBest);
+
+    const table = node("table", "knapsack-table");
+    const caption = node("caption", "sr-only", "Number of combinations by exact dish count and subtotal");
+    const head = document.createElement("thead");
+    const titles = head.insertRow();
+    const axis = node("th", "knapsack-axis", "Dishes");
+    axis.scope = "col";
+    titles.append(axis);
+    for (let column = 0; column < report.ways[0].length; column++) {
+        const title = node("th", "knapsack-amount", rupees(column * report.step));
+        title.scope = "col";
+        titles.append(title);
+    }
+
+    const body = document.createElement("tbody");
+    for (const [count, ways] of report.ways.entries()) {
+        const row = body.insertRow();
+        row.classList.toggle("knapsack-target", count === extra);
+        const label = node("th", "knapsack-axis", count);
+        label.scope = "row";
+        row.append(label);
+        for (const [column, combinations] of ways.entries()) {
+            const cell = node("td", "knapsack-value", combinations);
+            if (count === extra && hasBest && column * report.step === report.best) {
+                cell.classList.add("knapsack-hit");
+                cell.setAttribute("aria-label", `${combinations} ways, best fit`);
+            } else if (combinations > 0) {
+                cell.classList.add("knapsack-reachable");
+            }
+            row.append(cell);
+        }
+    }
+    table.append(caption, head, body);
+    knapsackScroll.replaceChildren(table);
+    knapsackStatus.hidden = true;
+    knapsackHeader.hidden = false;
+    knapsackScroll.hidden = false;
+    knapsackKey.hidden = false;
+
+    // Reveal the winning cell by moving only the table's scroll area.
+    knapsackScroll.scrollTo(0, 0);
+    revealKnapsackHit();
+}
+
+async function refreshKnapsack() {
+    if (knapsackPanel.hidden) {
+        return;
+    }
+    knapsackRequest?.abort();
+    knapsackRequest = undefined;
+
+    const budget = readBudget();
+    const count = readCount();
+    if (budget === null || count === null) {
+        showKnapsackStatus("Enter a valid budget and item count to see the table.");
+        return;
+    }
+
+    const controller = new AbortController();
+    knapsackRequest = controller;
+    showKnapsackStatus("Filling the table…");
+    try {
+        const report = await fetchJson(`/api/knapsack?${comboParams(budget, count)}`, controller.signal);
+        if (controller.signal.aborted) {
+            return;
+        }
+        if (report.reason === "locked-count") {
+            showKnapsackStatus(`${report.lockedCount} dishes are locked. Increase Items or unlock a dish.`);
+        } else if (report.reason === "locked-budget") {
+            showKnapsackStatus(`Locked dishes cost ${rupees(report.minimum)}. Raise the budget or unlock a dish.`);
+        } else {
+            renderKnapsack(report, budget);
+        }
+    } catch {
+        if (!controller.signal.aborted) {
+            showKnapsackStatus("Couldn’t load the table. Try opening it again.");
+        }
+    } finally {
+        if (knapsackRequest === controller) {
+            knapsackRequest = undefined;
+        }
+    }
+}
+
+function toggleKnapsack() {
+    const open = knapsackPanel.hidden;
+    market.classList.toggle("showing-knapsack", open);
+    marketHeading.textContent = open ? "Knapsack table" : "Canteen menu";
+    marketToggle.textContent = open ? "Back to menu" : `${itemLimit} items`;
+    marketToggle.title = open ? "Show the canteen menu" : "Show the knapsack table";
+    marketToggle.setAttribute("aria-expanded", String(open));
+    knapsackPanel.hidden = !open;
+    menuGrid.hidden = open;
+    menuTabs.hidden = open;
+    if (open) {
+        refreshKnapsack();
+    } else {
+        knapsackRequest?.abort();
+    }
 }
 
 function showCountConflict(count) {
@@ -269,6 +427,7 @@ function resetResult(input) {
     currentCombo = undefined;
     showDraft();
     paintPicks();
+    refreshKnapsack();
 }
 
 function toggleLock(id) {
@@ -308,10 +467,7 @@ async function findCombo(cursor = 0) {
         return;
     }
 
-    const params = new URLSearchParams({ budget, count });
-    if (locked.size) {
-        params.set("locked", [...locked].join(","));
-    }
+    const params = comboParams(budget, count);
     if (cursor) {
         params.set("cursor", cursor);
     }
@@ -369,6 +525,7 @@ countInput.addEventListener("input", () => {
 });
 less.addEventListener("click", () => adjustCount(-1));
 more.addEventListener("click", () => adjustCount(1));
+marketToggle.addEventListener("click", toggleKnapsack);
 form.addEventListener("submit", (event) => {
     event.preventDefault();
     findCombo();

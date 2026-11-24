@@ -76,14 +76,35 @@
                 </section>
             </section>
 
-            <section class="market" aria-labelledby="menu-heading">
+            <section class="market" id="market" aria-labelledby="menu-heading">
                 <div class="market-heading">
                     <h2 id="menu-heading">Canteen menu</h2>
-                    <span class="menu-count" id="menu-count">20 items</span>
+                    <button class="menu-count" id="menu-count" type="button"
+                            aria-controls="knapsack-panel" aria-expanded="false"
+                            title="Show the knapsack table">20 items</button>
                 </div>
                 <div class="menu-tabs" id="menu-tabs" aria-label="Menu sections"></div>
                 <div class="menu-grid" id="menu-grid">
                     <p class="menu-message" role="status">Opening the menu…</p>
+                </div>
+                <div class="knapsack-panel" id="knapsack-panel" hidden>
+                    <div class="knapsack-header" id="knapsack-header" hidden>
+                        <div>
+                            <h3 id="knapsack-count"></h3>
+                            <p id="knapsack-budget"></p>
+                        </div>
+                        <div class="knapsack-result">
+                            <span id="knapsack-result-label"></span>
+                            <strong id="knapsack-result-price"></strong>
+                        </div>
+                    </div>
+                    <p class="knapsack-status" id="knapsack-status" role="status"></p>
+                    <div class="knapsack-scroll" id="knapsack-scroll" role="region"
+                         aria-label="Knapsack table by number of dishes and subtotal" tabindex="0" hidden></div>
+                    <p class="knapsack-key" id="knapsack-key" hidden>
+                        <span>Each cell counts ways to reach that subtotal.</span>
+                        <span class="knapsack-best-key">Best fit</span>
+                    </p>
                 </div>
             </section>
         </main>
