@@ -38,3 +38,11 @@ jobs:
           curl -fsS -X POST -H 'X-Canteen-Order: 1' \
             "$url/api/orders?customer=$customer&request=$request&items=0,6,9" | jq -e '.token == 1'
           curl -fsS "$url/api/orders?customer=$customer" | jq -e '.queued[0] | .token == 1 and .total == 150'
+          curl -fsS -X POST -H 'X-Canteen-Order: 1' \
+            "$url/api/orders/cook-next?token=1&version=1" | jq -e '.ok and (.board.ready[0] | .token == 1 and .version == 2)'
+          curl -fsS -X POST -H 'X-Canteen-Order: 1' \
+            "$url/api/orders?customer=$customer&request=abcdef0123456789abcdef0123456788&items=0" | jq -e '.token == 2'
+          curl -fsS -X POST -H 'X-Canteen-Order: 1' \
+            "$url/api/orders/return?token=1&version=2" | jq -e \
+            '.ok and (.board.ready == []) and (.board.queued | map(.token) == [2, 1] and .[1].version == 3)'
+          curl -fsS "$url/api/orders" | jq -e '.queued | map(.token) == [2, 1]'

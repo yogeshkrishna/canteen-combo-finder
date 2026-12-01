@@ -373,33 +373,26 @@ static void send_order_error(Socket socket, OrderResult result) {
     }
 }
 
-static void send_order_board(Socket socket, OrderStore *store, const char *customer) {
-    OrderBoard board;
-    if (!orders_read(store, customer, &board)) {
-        send_order_error(socket, ORDER_STORAGE_ERROR);
-        return;
-    }
-
+static void send_order_board(Socket socket, const OrderBoard *board, const char *customer,
+                             bool acknowledge) {
     static const char *names[] = {"queued", "ready", "collected"};
-    size_t capacity = 64;
+    size_t capacity = 80;
     for (int lane = 0; lane < ORDER_STAGE_COUNT; ++lane) {
         // Each ticket has four numbers and at most twenty two-digit dish IDs.
-        capacity += board.queues[lane].count * 256;
+        capacity += board->queues[lane].count * 256;
     }
     char *json = malloc(capacity);
     if (json == NULL) {
-        orders_free_board(&board);
         send_order_error(socket, ORDER_STORAGE_ERROR);
         return;
     }
-    size_t length = 0;
-    json[length++] = '{';
+    size_t length = (size_t)snprintf(json, capacity, "%s", acknowledge ? "{\"ok\":true,\"board\":{" : "{");
     for (int lane = 0; lane < ORDER_STAGE_COUNT; ++lane) {
         length += (size_t)snprintf(json + length, capacity - length, "%s\"%s\":[",
             lane == 0 ? "" : ",", names[lane]);
         size_t position = 0;
         bool first = true;
-        for (const Order *order = board.queues[lane].head; order != NULL; order = order->next) {
+        for (const Order *order = board->queues[lane].head; order != NULL; order = order->next) {
             ++position;
             if (customer != NULL && strcmp(order->customer, customer) != 0) {
                 continue;
@@ -412,10 +405,9 @@ static void send_order_board(Socket socket, OrderStore *store, const char *custo
         }
         json[length++] = ']';
     }
-    memcpy(json + length, "}", 2);
+    memcpy(json + length, acknowledge ? "}}" : "}", acknowledge ? 3 : 2);
     send_json(socket, "200 OK", json);
     free(json);
-    orders_free_board(&board);
 }
 
 static void handle_orders(Socket socket, OrderStore *store, const char *method,
@@ -435,7 +427,13 @@ static void handle_orders(Socket socket, OrderStore *store, const char *method,
     OrderQuery options;
     if (read_order_query(query, &options)) {
         if (reading && options.request == NULL && options.items == 0 && options.token == 0 && options.version == 0) {
-            send_order_board(socket, store, options.customer);
+            OrderBoard board;
+            if (orders_read(store, options.customer, &board)) {
+                send_order_board(socket, &board, options.customer, false);
+                orders_free_board(&board);
+            } else {
+                send_order_error(socket, ORDER_STORAGE_ERROR);
+            }
             return;
         }
         if (!reading && collection && options.customer != NULL && options.request != NULL &&
@@ -466,11 +464,17 @@ static void handle_orders(Socket socket, OrderStore *store, const char *method,
                 OrderAction action = operations[index].action;
                 if (strcmp(path, operations[index].path) == 0 &&
                         (action == ORDER_COLLECT) == (options.customer != NULL)) {
-                    OrderResult result = orders_change(store, action, options.token, options.version, options.customer);
-                    if (result == ORDER_OK) {
-                        send_json(socket, "200 OK", "{\"ok\":true}");
-                    } else {
+                    OrderBoard board;
+                    OrderBoard *updated = action == ORDER_COLLECT ? NULL : &board;
+                    OrderResult result = orders_change(store, action, options.token, options.version,
+                                                       options.customer, updated);
+                    if (result != ORDER_OK) {
                         send_order_error(socket, result);
+                    } else if (updated != NULL) {
+                        send_order_board(socket, updated, NULL, true);
+                        orders_free_board(updated);
+                    } else {
+                        send_json(socket, "200 OK", "{\"ok\":true}");
                     }
                     return;
                 }

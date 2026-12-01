@@ -60,6 +60,6 @@ void orders_free_board(OrderBoard *board);
 OrderResult orders_place(OrderStore *store, const char *customer, const char *request,
                          uint32_t items, int *token);
 OrderResult orders_change(OrderStore *store, OrderAction action, int token, int version,
-                          const char *customer);
+                          const char *customer, OrderBoard *updated);
 
 #endif

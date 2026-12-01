@@ -83,6 +83,7 @@ export function setupOrders({ node, rupees, fetchJson, loadMenu, placeButton, ge
     function ticket(order, stage, kitchen) {
         const card = node("li", "order-ticket");
         card.dataset.stage = stage;
+        card.dataset.token = order.token;
         const title = node("div", "order-ticket-title");
         const token = node("h3", "order-token", tokenLabel(order.token));
         token.setAttribute("aria-label", `Order token ${tokenLabel(order.token)}`);
@@ -200,6 +201,7 @@ export function setupOrders({ node, rupees, fetchJson, loadMenu, placeButton, ge
             } else {
                 paintCollect(board);
             }
+            return board;
         } catch {
             if (!controller.signal.aborted && view !== "order") {
                 notice(status, "Couldn’t load tickets. Waiting to reconnect.", "connection");
@@ -229,7 +231,7 @@ export function setupOrders({ node, rupees, fetchJson, loadMenu, placeButton, ge
         refreshOrders(true);
     }
 
-    function showLane(next) {
+    function showLane(next, refresh = true) {
         lane = next;
         for (const button of lanes) {
             button.setAttribute("aria-pressed", String(button.dataset.lane === next));
@@ -239,7 +241,14 @@ export function setupOrders({ node, rupees, fetchJson, loadMenu, placeButton, ge
         if (kitchenBoard) {
             paintKitchen(kitchenBoard);
         }
-        refreshOrders(true);
+        if (refresh) {
+            refreshOrders(true);
+        }
+    }
+
+    function showReturnedOrder(token) {
+        showLane("queued", false);
+        kitchenList.querySelector(`[data-token="${token}"]`)?.scrollIntoView({ block: "nearest", inline: "nearest" });
     }
 
     async function placeOrder() {
@@ -292,21 +301,43 @@ export function setupOrders({ node, rupees, fetchJson, loadMenu, placeButton, ge
         busy = true;
         button.disabled = true;
         notice(status, "");
+        const token = tokenLabel(order.token);
+        const messages = {
+            "cook-next": `Token ${token} is ready.`,
+            cook: `Token ${token} is ready.`,
+            first: `Token ${token} is first in the queue.`,
+            return: `Token ${token} returned to the queue.`,
+            collect: `Token ${token} collected.`
+        };
+        let needsRefresh = true;
         try {
-            await post(`/api/orders/${action}`, params);
-            const token = tokenLabel(order.token);
-            const messages = {
-                "cook-next": `Token ${token} is ready.`,
-                cook: `Token ${token} is ready.`,
-                first: `Token ${token} is first in the queue.`,
-                return: `Token ${token} returned to the queue.`,
-                collect: `Token ${token} collected.`
-            };
+            const result = await post(`/api/orders/${action}`, params);
             notice(status, messages[action]);
+            if (result.board) {
+                kitchenBoard = result.board;
+                needsRefresh = false;
+                if (view === "kitchen") {
+                    request?.abort();
+                    request = undefined;
+                    if (action === "return") {
+                        showReturnedOrder(order.token);
+                    } else {
+                        paintKitchen(kitchenBoard);
+                    }
+                }
+            }
         } catch (error) {
             notice(status, error instanceof TypeError ? "Couldn’t update the ticket. Try again." : error.message, "error");
         } finally {
-            await refreshOrders(true);
+            if (needsRefresh) {
+                const board = await refreshOrders(true);
+                if (action === "return" && view === "kitchen" && board?.queued.some(
+                    (ticket) => ticket.token === order.token && ticket.version === order.version + 1
+                )) {
+                    notice(status, messages.return);
+                    showReturnedOrder(order.token);
+                }
+            }
             button.disabled = false;
             busy = false;
         }

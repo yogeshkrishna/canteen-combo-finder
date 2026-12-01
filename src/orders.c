@@ -328,11 +328,15 @@ static OrderResult move_order(OrderStore *store, OrderBoard *board, OrderAction 
         order->position = destination->tail == NULL ? 0 : destination->tail->position + 1;
         append(destination, order);
     }
-    return save_move(store, order);
+    OrderResult result = save_move(store, order);
+    if (result == ORDER_OK) {
+        ++order->version;
+    }
+    return result;
 }
 
 OrderResult orders_change(OrderStore *store, OrderAction action, int token, int version,
-                          const char *customer) {
+                          const char *customer, OrderBoard *updated) {
     static const struct {
         OrderStage from;
         OrderStage to;
@@ -357,12 +361,17 @@ OrderResult orders_change(OrderStore *store, OrderAction action, int token, int 
     if (result == ORDER_OK && (ticket.stage != from || ticket.version != version)) {
         result = ORDER_CONFLICT;
     }
+    OrderBoard board = {0};
     if (result == ORDER_OK) {
-        OrderBoard board = {0};
         result = read_active(store, &board)
             ? move_order(store, &board, action, from, to, token)
             : ORDER_STORAGE_ERROR;
+    }
+    result = finish_transaction(store, result);
+    if (result == ORDER_OK && updated != NULL) {
+        *updated = board;
+    } else {
         orders_free_board(&board);
     }
-    return finish_transaction(store, result);
+    return result;
 }
