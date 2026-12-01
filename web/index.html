@@ -8,17 +8,28 @@
     <title>Canteen Combo Finder</title>
     <link rel="icon" type="image/webp" href="/assets/stall.webp">
     <link rel="stylesheet" href="/styles.css">
-    <script src="/app.js" defer></script>
+    <link rel="stylesheet" href="/orders.css">
+    <script src="/app.js" type="module"></script>
 </head>
 <body>
     <div class="awning" aria-hidden="true"></div>
     <div class="page">
         <header class="masthead">
-            <div class="brand-mark" aria-hidden="true">🍴</div>
-            <span class="wordmark">Canteen Combo Finder</span>
+            <div class="brand-lockup">
+                <div class="brand-mark" aria-hidden="true">🍴</div>
+                <span class="wordmark">Canteen<span class="wordmark-suffix"> Combo Finder</span></span>
+            </div>
+            <nav class="counter-nav" aria-label="Canteen views">
+                <button type="button" data-view="order" aria-controls="order-view" aria-pressed="true">Order</button>
+                <button type="button" data-view="collect" aria-controls="collect-view" aria-pressed="false">
+                    Collect <span class="counter-count" id="collect-count" hidden></span>
+                </button>
+                <button type="button" data-view="kitchen" aria-controls="kitchen-view" aria-pressed="false">Kitchen</button>
+            </nav>
         </header>
 
-        <main class="workspace">
+        <main class="canteen-main">
+          <div class="workspace" id="order-view">
             <section class="builder" aria-labelledby="builder-heading">
                 <div class="hero">
                     <div class="hero-copy">
@@ -51,9 +62,12 @@
                             </div>
                         </div>
                     </div>
-                    <button id="find-combo" class="find-button" type="submit">
-                        <span aria-hidden="true">✦</span> Find my combo
-                    </button>
+                    <div class="combo-submit">
+                        <button id="find-combo" class="find-button" type="submit">
+                            <span aria-hidden="true">✦</span> Find my combo
+                        </button>
+                        <button id="place-order" class="place-order" type="button" hidden>Place order</button>
+                    </div>
                 </form>
 
                 <section class="ticket" id="ticket" aria-labelledby="ticket-heading" data-state="empty">
@@ -107,6 +121,49 @@
                     </p>
                 </div>
             </section>
+          </div>
+
+          <section class="counter-view" id="collect-view" aria-labelledby="collect-heading" hidden>
+              <div class="counter-heading">
+                  <h1 id="collect-heading">Collect orders</h1>
+              </div>
+              <div class="counter-surface" data-lane="collect">
+                  <div class="counter-strip">
+                      <h2>Your tickets</h2>
+                      <span id="collect-ready-summary" class="counter-summary"></span>
+                  </div>
+                  <p class="counter-status" id="collect-status" role="status" hidden></p>
+                  <div class="counter-scroll" tabindex="0" role="region" aria-label="Your order tickets">
+                      <ol class="order-list" id="collect-list" aria-label="Your order tickets"></ol>
+                      <p class="counter-empty" id="collect-empty">Place a tray to get your order token.</p>
+                  </div>
+              </div>
+          </section>
+
+          <section class="counter-view" id="kitchen-view" aria-labelledby="kitchen-heading" hidden>
+              <div class="counter-heading">
+                  <h1 id="kitchen-heading">Kitchen counter</h1>
+                  <nav class="counter-nav kitchen-nav" aria-label="Kitchen tickets">
+                      <button type="button" data-lane="queued" aria-controls="kitchen-tickets" aria-pressed="true">
+                          Queue <span class="counter-count" id="queue-count">0</span>
+                      </button>
+                      <button type="button" data-lane="ready" aria-controls="kitchen-tickets" aria-pressed="false">
+                          Ready <span class="counter-count" id="ready-count">0</span>
+                      </button>
+                  </nav>
+              </div>
+              <div class="counter-surface" id="kitchen-tickets" data-lane="queued">
+                  <div class="counter-strip">
+                      <h2 id="kitchen-lane-title">To cook</h2>
+                      <span id="kitchen-summary" class="counter-summary"></span>
+                  </div>
+                  <p class="counter-status" id="kitchen-status" role="status" hidden></p>
+                  <div class="counter-scroll" tabindex="0" role="region" aria-label="Kitchen order tickets">
+                      <ol class="order-list" id="kitchen-list" aria-labelledby="kitchen-lane-title"></ol>
+                      <p class="counter-empty" id="kitchen-empty">Loading the queue…</p>
+                  </div>
+              </div>
+          </section>
         </main>
     </div>
 </body>

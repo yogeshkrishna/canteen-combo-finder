@@ -1,3 +1,5 @@
+import { setupOrders } from "./orders.js";
+
 const stalls = [
     { id: "snacks", name: "Snacks" },
     { id: "mains", name: "Mains" },
@@ -11,6 +13,7 @@ const countInput = document.querySelector("#count");
 const less = document.querySelector("#less");
 const more = document.querySelector("#more");
 const findButton = document.querySelector("#find-combo");
+const placeButton = document.querySelector("#place-order");
 const market = document.querySelector("#market");
 const marketHeading = document.querySelector("#menu-heading");
 const marketToggle = document.querySelector("#menu-count");
@@ -121,12 +124,13 @@ function renderMenu(items) {
     switchStall(currentStall);
 }
 
-async function fetchJson(path, signal) {
-    const response = await fetch(path, { signal });
+async function fetchJson(path, options) {
+    const response = await fetch(path, options);
+    const payload = await response.json();
     if (!response.ok) {
-        throw new Error(`Request failed with status ${response.status}`);
+        throw new Error(payload.error ?? `Request failed with status ${response.status}`);
     }
-    return response.json();
+    return payload;
 }
 
 async function loadMenu() {
@@ -196,6 +200,7 @@ function paintPicks(reveal = false) {
     trayDishes.replaceChildren(...ids.map(trayPick));
     clearLocks.hidden = locked.size < 2;
     anotherCombo.hidden = !currentCombo?.more;
+    placeButton.hidden = currentCombo === undefined;
 
     if (reveal && ids.length && !selectedStalls.has(currentStall)) {
         switchStall(rows.get(ids[0]).item.category);
@@ -339,7 +344,7 @@ async function refreshKnapsack() {
     knapsackRequest = controller;
     showKnapsackStatus("Filling the table…");
     try {
-        const report = await fetchJson(`/api/knapsack?${comboParams(budget, count)}`, controller.signal);
+        const report = await fetchJson(`/api/knapsack?${comboParams(budget, count)}`, { signal: controller.signal });
         if (controller.signal.aborted) {
             return;
         }
@@ -484,7 +489,7 @@ async function findCombo(cursor = 0) {
 
     try {
         await loadMenu();
-        const result = await fetchJson(`/api/combo?${params}`, controller.signal);
+        const result = await fetchJson(`/api/combo?${params}`, { signal: controller.signal });
         if (controller.signal.aborted) {
             return;
         }
@@ -541,6 +546,12 @@ anotherCombo.addEventListener("click", () => {
     }
 });
 updateStepper();
+setupOrders({
+    node, rupees, fetchJson, loadMenu, placeButton,
+    getTray: () => currentCombo,
+    getDish: (id) => rows.get(id)?.item,
+    onPlaceError: (message) => showMessage("error", message)
+});
 loadMenu().catch(() => {
     menuGrid.replaceChildren(node("p", "menu-message", "The menu couldn’t load. Try Find my combo to reconnect."));
 });

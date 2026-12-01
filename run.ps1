@@ -6,7 +6,8 @@ param(
 $ErrorActionPreference = 'Stop'
 Push-Location -LiteralPath $PSScriptRoot
 try {
-    gcc -std=c17 -O2 -Wall -Wextra -Wpedantic src/server.c src/canteen.c -o canteen.exe -lws2_32
+    $sqliteDll = Join-Path $env:WINDIR 'System32/winsqlite3.dll'
+    gcc -std=c17 -O2 -Wall -Wextra -Wpedantic src/server.c src/canteen.c src/orders.c $sqliteDll -o canteen.exe -lws2_32
     if ($LASTEXITCODE -ne 0) {
         throw 'The C backend did not compile.'
     }

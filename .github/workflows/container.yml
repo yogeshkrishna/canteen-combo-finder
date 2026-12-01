@@ -13,10 +13,10 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - name: Build the deployment image
         run: docker build --tag canteen-combo-finder .
-      - name: Check the menu and locked combos
+      - name: Check the menu, locked combos, and order storage
         shell: bash
         run: |
-          docker run --detach --rm --name canteen-smoke \
+          docker run --detach --rm --name canteen-smoke --read-only --tmpfs /tmp \
             --env PORT=18766 --publish 127.0.0.1:18765:18766 canteen-combo-finder
           trap 'docker logs canteen-smoke && docker stop canteen-smoke >/dev/null' EXIT
           url=http://127.0.0.1:18765
@@ -33,3 +33,8 @@ jobs:
           curl -fsS "$url/api/knapsack?budget=150&count=3&locked=0" | jq -e \
             '.lockedTotal == 20 and .step == 5 and .best == 130 and
              (.ways | length == 3 and .[0][0] == 1 and .[1][3] == 1 and .[2][6] == 0 and .[2][26] == 4)'
+          customer=0123456789abcdef0123456789abcdef
+          request=abcdef0123456789abcdef0123456789
+          curl -fsS -X POST -H 'X-Canteen-Order: 1' \
+            "$url/api/orders?customer=$customer&request=$request&items=0,6,9" | jq -e '.token == 1'
+          curl -fsS "$url/api/orders?customer=$customer" | jq -e '.queued[0] | .token == 1 and .total == 150'

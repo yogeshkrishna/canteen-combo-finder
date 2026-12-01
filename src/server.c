@@ -3,8 +3,10 @@
 #endif
 
 #include "canteen.h"
+#include "orders.h"
 
 #include <errno.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -13,15 +15,18 @@
 #include <winsock2.h>
 typedef SOCKET Socket;
 #define close_socket closesocket
+#define header_compare _strnicmp
 #else
 #include <arpa/inet.h>
 #include <signal.h>
+#include <strings.h>
 #include <sys/socket.h>
 #include <sys/time.h>
 #include <unistd.h>
 typedef int Socket;
 #define INVALID_SOCKET (-1)
 #define close_socket close
+#define header_compare strncasecmp
 #endif
 
 typedef struct {
@@ -34,6 +39,8 @@ static const Asset assets[] = {
     {"/",                     "web/index.html",       "text/html; charset=utf-8"},
     {"/styles.css",           "web/styles.css",       "text/css; charset=utf-8"},
     {"/app.js",               "web/app.js",           "text/javascript; charset=utf-8"},
+    {"/orders.js",            "web/orders.js",        "text/javascript; charset=utf-8"},
+    {"/orders.css",           "web/orders.css",       "text/css; charset=utf-8"},
     {"/assets/stall.webp",    "web/assets/stall.webp", "image/webp"},
     {"/assets/bricolage.woff2", "web/assets/bricolage.woff2", "font/woff2"},
 };
@@ -128,7 +135,7 @@ static bool read_int(const char *text, int minimum, int maximum, int *value, con
     return true;
 }
 
-static bool read_locked(const char *text, uint32_t *locked, const char **after) {
+static bool read_item_mask(const char *text, uint32_t *items, const char **after) {
     for (;;) {
         int id;
         const char *end;
@@ -136,10 +143,10 @@ static bool read_locked(const char *text, uint32_t *locked, const char **after) 
             return false;
         }
         uint32_t bit = item_bit(id);
-        if ((*locked & bit) != 0) {
+        if ((*items & bit) != 0) {
             return false;
         }
-        *locked |= bit;
+        *items |= bit;
 
         if (*end == ',') {
             text = end + 1;
@@ -172,7 +179,7 @@ static bool read_combo_query(const char *query, ComboQuery *options) {
                 return false;
             }
         } else if (strncmp(query, "locked=", 7) == 0 && options->locked == 0) {
-            if (!read_locked(query + 7, &options->locked, &end)) {
+            if (!read_item_mask(query + 7, &options->locked, &end)) {
                 return false;
             }
         } else if (strncmp(query, "cursor=", 7) == 0 && options->cursor == 0) {
@@ -272,7 +279,208 @@ static void send_combo(Socket socket, const char *query, bool include_table) {
     send_json(socket, "200 OK", json);
 }
 
-static void handle_request(Socket socket) {
+typedef struct {
+    const char *customer;
+    const char *request;
+    uint32_t items;
+    int token;
+    int version;
+} OrderQuery;
+
+static bool is_order_key(const char *text) {
+    return strlen(text) == ORDER_KEY_SIZE && strspn(text, "0123456789abcdef") == ORDER_KEY_SIZE;
+}
+
+static bool read_order_query(char *query, OrderQuery *options) {
+    *options = (OrderQuery){0};
+    while (query != NULL) {
+        char *next = strchr(query, '&');
+        if (next != NULL) {
+            *next++ = '\0';
+        }
+        char *value = strchr(query, '=');
+        if (value == NULL) {
+            return false;
+        }
+        *value++ = '\0';
+
+        const char *end;
+        if (strcmp(query, "customer") == 0 && options->customer == NULL && is_order_key(value)) {
+            options->customer = value;
+        } else if (strcmp(query, "request") == 0 && options->request == NULL && is_order_key(value)) {
+            options->request = value;
+        } else if (strcmp(query, "items") == 0 && options->items == 0) {
+            if (!read_item_mask(value, &options->items, &end) || *end != '\0') {
+                return false;
+            }
+        } else if (strcmp(query, "token") == 0 && options->token == 0) {
+            if (!read_int(value, 1, INT_MAX, &options->token, &end) || *end != '\0') {
+                return false;
+            }
+        } else if (strcmp(query, "version") == 0 && options->version == 0) {
+            if (!read_int(value, 1, INT_MAX, &options->version, &end) || *end != '\0') {
+                return false;
+            }
+        } else {
+            return false;
+        }
+        query = next;
+    }
+    return true;
+}
+
+static bool has_order_header(const char *line) {
+    const char name[] = "X-Canteen-Order:";
+    const char *end;
+    while ((end = strstr(line, "\r\n")) != NULL && end != line) {
+        if ((size_t)(end - line) > sizeof name - 1 && header_compare(line, name, sizeof name - 1) == 0) {
+            const char *value = line + sizeof name - 1;
+            while (value < end && (*value == ' ' || *value == '\t')) {
+                ++value;
+            }
+            while (end > value && (end[-1] == ' ' || end[-1] == '\t')) {
+                --end;
+            }
+            return end - value == 1 && *value == '1';
+        }
+        line = end + 2;
+    }
+    return false;
+}
+
+static size_t append_ticket_json(char *json, size_t capacity, const Order *order, size_t position) {
+    size_t length = (size_t)snprintf(json, capacity,
+        "{\"token\":%d,\"version\":%d,\"total\":%d,\"position\":%zu,\"items\":[",
+        order->token, order->version, order->total, position);
+    const char *separator = "";
+    for (int id = 0; id < MENU_SIZE; ++id) {
+        if (order->items & item_bit(id)) {
+            length += (size_t)snprintf(json + length, capacity - length, "%s%d", separator, id);
+            separator = ",";
+        }
+    }
+    memcpy(json + length, "]}", 3);
+    return length + 2;
+}
+
+static void send_order_error(Socket socket, OrderResult result) {
+    if (result == ORDER_MISSING) {
+        send_json(socket, "404 Not Found", "{\"error\":\"That order could not be found.\"}");
+    } else if (result == ORDER_CONFLICT) {
+        send_json(socket, "409 Conflict", "{\"error\":\"That order changed. Check the latest tickets and try again.\"}");
+    } else {
+        send_json(socket, "503 Service Unavailable", "{\"error\":\"The order database is unavailable. Try again in a moment.\"}");
+    }
+}
+
+static void send_order_board(Socket socket, OrderStore *store, const char *customer) {
+    OrderBoard board;
+    if (!orders_read(store, customer, &board)) {
+        send_order_error(socket, ORDER_STORAGE_ERROR);
+        return;
+    }
+
+    static const char *names[] = {"queued", "ready", "collected"};
+    size_t capacity = 64;
+    for (int lane = 0; lane < ORDER_STAGE_COUNT; ++lane) {
+        // Each ticket has four numbers and at most twenty two-digit dish IDs.
+        capacity += board.queues[lane].count * 256;
+    }
+    char *json = malloc(capacity);
+    if (json == NULL) {
+        orders_free_board(&board);
+        send_order_error(socket, ORDER_STORAGE_ERROR);
+        return;
+    }
+    size_t length = 0;
+    json[length++] = '{';
+    for (int lane = 0; lane < ORDER_STAGE_COUNT; ++lane) {
+        length += (size_t)snprintf(json + length, capacity - length, "%s\"%s\":[",
+            lane == 0 ? "" : ",", names[lane]);
+        size_t position = 0;
+        bool first = true;
+        for (const Order *order = board.queues[lane].head; order != NULL; order = order->next) {
+            ++position;
+            if (customer != NULL && strcmp(order->customer, customer) != 0) {
+                continue;
+            }
+            if (!first) {
+                json[length++] = ',';
+            }
+            length += append_ticket_json(json + length, capacity - length, order, position);
+            first = false;
+        }
+        json[length++] = ']';
+    }
+    memcpy(json + length, "}", 2);
+    send_json(socket, "200 OK", json);
+    free(json);
+    orders_free_board(&board);
+}
+
+static void handle_orders(Socket socket, OrderStore *store, const char *method,
+                          const char *path, char *query, const char *headers) {
+    bool collection = strcmp(path, "/api/orders") == 0;
+    bool reading = strcmp(method, "GET") == 0 && collection;
+    if (!reading && strcmp(method, "POST") != 0) {
+        send_json(socket, "405 Method Not Allowed", "{\"error\":\"Use POST to update orders.\"}");
+        return;
+    }
+    // A cross-origin form cannot supply this header, and the server allows no CORS preflights.
+    if (!reading && !has_order_header(headers)) {
+        send_json(socket, "403 Forbidden", "{\"error\":\"Open the canteen to update orders.\"}");
+        return;
+    }
+
+    OrderQuery options;
+    if (read_order_query(query, &options)) {
+        if (reading && options.request == NULL && options.items == 0 && options.token == 0 && options.version == 0) {
+            send_order_board(socket, store, options.customer);
+            return;
+        }
+        if (!reading && collection && options.customer != NULL && options.request != NULL &&
+                options.items != 0 && options.token == 0 && options.version == 0) {
+            int token;
+            OrderResult result = orders_place(store, options.customer, options.request, options.items, &token);
+            if (result != ORDER_OK) {
+                send_order_error(socket, result);
+            } else {
+                char json[64];
+                snprintf(json, sizeof json, "{\"token\":%d}", token);
+                send_json(socket, "200 OK", json);
+            }
+            return;
+        }
+        if (!collection && options.items == 0 && options.request == NULL && options.token > 0 && options.version > 0) {
+            static const struct {
+                const char *path;
+                OrderAction action;
+            } operations[] = {
+                {"/api/orders/cook-next", ORDER_COOK_NEXT},
+                {"/api/orders/cook", ORDER_COOK},
+                {"/api/orders/first", ORDER_MOVE_FIRST},
+                {"/api/orders/return", ORDER_RETURN},
+                {"/api/orders/collect", ORDER_COLLECT}
+            };
+            for (size_t index = 0; index < sizeof operations / sizeof operations[0]; ++index) {
+                OrderAction action = operations[index].action;
+                if (strcmp(path, operations[index].path) == 0 &&
+                        (action == ORDER_COLLECT) == (options.customer != NULL)) {
+                    OrderResult result = orders_change(store, action, options.token, options.version, options.customer);
+                    if (result == ORDER_OK) {
+                        send_json(socket, "200 OK", "{\"ok\":true}");
+                    } else {
+                        send_order_error(socket, result);
+                    }
+                    return;
+                }
+            }
+        }
+    }
+    send_json(socket, "400 Bad Request", "{\"error\":\"Check the order details and try again.\"}");
+}
+
+static void handle_request(Socket socket, OrderStore *orders) {
     char request[16384] = "";
     size_t length = 0;
     while (strstr(request, "\r\n\r\n") == NULL && length + 1 < sizeof request) {
@@ -289,6 +497,7 @@ static void handle_request(Socket socket) {
         send_json(socket, "400 Bad Request", "{\"error\":\"Invalid HTTP request.\"}");
         return;
     }
+    const char *headers = line_end + 2;
     *line_end = '\0';
 
     char method[16], path[1024], version[16], extra;
@@ -297,15 +506,19 @@ static void handle_request(Socket socket) {
         send_json(socket, "400 Bad Request", "{\"error\":\"Invalid HTTP request.\"}");
         return;
     }
+    char *query = strchr(path, '?');
+    if (query != NULL) {
+        *query++ = '\0';
+    }
+    if (strcmp(path, "/api/orders") == 0 || strncmp(path, "/api/orders/", 12) == 0) {
+        handle_orders(socket, orders, method, path, query, headers);
+        return;
+    }
     if (strcmp(method, "GET") != 0) {
         send_json(socket, "405 Method Not Allowed", "{\"error\":\"This server accepts GET requests.\"}");
         return;
     }
 
-    char *query = strchr(path, '?');
-    if (query != NULL) {
-        *query++ = '\0';
-    }
     if (strcmp(path, "/api/menu") == 0) {
         send_menu(socket);
         return;
@@ -337,7 +550,7 @@ static void set_client_timeouts(Socket socket) {
     setsockopt(socket, SOL_SOCKET, SO_SNDTIMEO, (const char *)&timeout, sizeof timeout);
 }
 
-static int serve(int port, bool bind_all) {
+static int serve(int port, bool bind_all, OrderStore *orders) {
     Socket server = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     if (server == INVALID_SOCKET) {
         fputs("Could not create the canteen server socket.\n", stderr);
@@ -366,7 +579,7 @@ static int serve(int port, bool bind_all) {
             break;
         }
         set_client_timeouts(client);
-        handle_request(client);
+        handle_request(client, orders);
         close_socket(client);
     }
 
@@ -391,18 +604,25 @@ int main(int argc, char **argv) {
     }
     const char *bind_setting = getenv("CANTEEN_BIND_ALL");
     bool bind_all = bind_setting != NULL && strcmp(bind_setting, "1") == 0;
+    const char *database = getenv("CANTEEN_ORDERS_DB");
+    OrderStore *orders = orders_open(database != NULL ? database : "canteen-orders.sqlite3");
+    if (orders == NULL) {
+        return 1;
+    }
 
 #ifdef _WIN32
     WSADATA winsock;
     if (WSAStartup(MAKEWORD(2, 2), &winsock) != 0) {
         fputs("Could not start Winsock.\n", stderr);
+        orders_close(orders);
         return 1;
     }
 #else
     signal(SIGPIPE, SIG_IGN);
     signal(SIGTERM, stop_server);
 #endif
-    int status = serve(port, bind_all);
+    int status = serve(port, bind_all, orders);
+    orders_close(orders);
 #ifdef _WIN32
     WSACleanup();
 #endif

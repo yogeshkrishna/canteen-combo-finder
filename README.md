@@ -6,6 +6,12 @@ Double-click or double-tap a dish to reserve it on your tray. You can also focus
 
 Select **20 items** above the menu to see the C solver's knapsack table. Rows are exact dish counts, columns are subtotals, and each cell shows how many combinations reach that subtotal. The gold cell marks the best fit. When dishes are locked, the table shows the slots and budget that remain. Select **Back to menu** to return.
 
+## Place, cook, and collect
+
+1. In **Order**, find a combo and choose **Place order**. The tray gets a numbered token and joins the kitchen queue.
+2. In **Kitchen → Queue**, choose **Mark cooked** to move a ticket to **Ready**. Use **Put first** to bring a waiting ticket to the front, or **Back to queue** in **Ready** to return a ticket to the end of the queue.
+3. In **Collect**, watch your token move from its queue position to **Ready**, then choose **Collect order**. Open this view in the browser profile that placed the order.
+
 ## Run on Windows
 
 With GCC available on your PATH, open PowerShell in this folder and run:
@@ -16,27 +22,39 @@ With GCC available on your PATH, open PowerShell in this folder and run:
 
 Open [the local canteen](http://127.0.0.1:8765/) in your browser. Use `Ctrl+C` in PowerShell to stop the server. The script also accepts `-Port 8766` if you want a different port.
 
-On Linux or macOS, build and start the server from this folder:
+On Linux or macOS, install the SQLite development headers and library, then build and start the server from this folder.
 
 ```sh
-cc -std=c17 -O2 -Wall -Wextra -Wpedantic src/server.c src/canteen.c -o canteen
+cc -std=c17 -O2 -Wall -Wextra -Wpedantic src/server.c src/canteen.c src/orders.c -lsqlite3 -o canteen
 ./canteen
 ```
 
+The server saves tickets in `canteen-orders.sqlite3` in this folder. Set `CANTEEN_ORDERS_DB` to use a different database file. Keep the same file when restarting to retain ticket numbers, order status, and queue positions.
+
 ## Deploy on Vercel
+
+The [live demo](https://canteen-combo-finder-dsa.vercel.app/) uses a temporary SQLite file for orders. Use the local run or the Docker volume below to keep orders across restarts.
 
 1. In Vercel, create a project and import the `canteen-combo-finder` GitHub repository. Grant Vercel access to the repository if prompted.
 2. Use the repository root and the **Container** preset. Vercel detects the root `Dockerfile`, which builds the Linux C server and bundles the frontend.
 3. Set the `PORT` environment variable to `8765` and choose **Deploy**.
 4. Open the deployment URL, lock the samosa, and try **₹150 for 3 items**. The result should include the samosa and show ₹150 total.
 
-The same server serves the page and the API from the container. For a local container check, run `docker build -t canteen-combo-finder .` and `docker run --rm -p 127.0.0.1:8765:8765 canteen-combo-finder` from the repository root.
+The same server serves the page and the API from the container. To run locally in Docker, build with `docker build -t canteen-combo-finder .` and start it as follows. The named volume keeps orders across container restarts and replacements.
+
+```sh
+docker run --rm -p 127.0.0.1:8765:8765 \
+  --env CANTEEN_ORDERS_DB=/var/lib/canteen/orders.sqlite3 \
+  --mount type=volume,source=canteen-orders,target=/var/lib/canteen canteen-combo-finder
+```
 
 ## How it works
 
 1. `src/canteen.c` stores the menu in an array of C structs and solves the tray with exact-count 0/1 knapsack.
 2. `src/server.c` serves the page and returns the menu, combo and knapsack table as JSON. It listens on localhost by default. The container sets `CANTEEN_BIND_ALL=1` and uses `PORT` for the listener.
 3. `web/app.js` sends the budget, item count and locked dish IDs to C. It displays the selected tray and fetches the solver's table when the table view is open.
+4. `src/orders.c` builds the waiting and ready queues as doubly linked lists. Each ticket node links to the tickets before and after it. New orders append at the tail, and cooking moves a ticket from the waiting list to the ready list. Once a node is found, detaching and moving it take constant time. Looking up a token and rebuilding the lists from SQLite take a pass through the active tickets.
+5. SQLite saves each queue change in a transaction. The server checks the ticket's version before moving it so a click from an older view cannot repeat an action that already happened.
 
 The solver subtracts the locked dishes from the budget and item count. A dynamic programming cell counts the ways to pick an exact number of dishes at an exact subtotal from the remaining menu. For each menu item, C adds the ways that skip it to the ways that take it. Both choices advance to the next dish, so a dish can only be used once.
 
