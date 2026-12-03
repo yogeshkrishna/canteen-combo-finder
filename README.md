@@ -1,46 +1,152 @@
-# Canteen Combo Finder
+<p align="center">
+  <img src="web/assets/stall.webp" width="100" alt="">
+</p>
 
-A single-screen campus canteen with a fixed menu of 20 dishes. Enter a whole-rupee budget and an item count from 1 to 20. The app picks that many different dishes with the highest total within the budget.
+<h1 align="center">Canteen Combo Finder</h1>
 
-Double-click or double-tap a dish to reserve it on your tray. You can also focus a dish with the keyboard and press Space. While you edit your inputs, the tray shows your locked dishes and remaining budget. Choose **Find my combo** to fill the remaining slots. Use **Another combo** to cycle through equally priced matches. Select a dish's visible lock to release it, or choose **Clear locks** when two or more dishes are locked.
+<p align="center"><strong>Semester 3 · Data Structures and Applications</strong></p>
 
-Select **20 items** above the menu to see the C solver's knapsack table. Rows are exact dish counts, columns are subtotals, and each cell shows how many combinations reach that subtotal. The gold cell marks the best fit. When dishes are locked, the table shows the slots and budget that remain. Select **Back to menu** to return.
+<p align="center">
+  <a href="https://canteen-combo-finder-dsa.vercel.app/">Hosted demo</a> ·
+  <a href="#try-it">Try it</a> ·
+  <a href="#the-combo-solver">C implementation</a> ·
+  <a href="#run-locally">Run locally</a>
+</p>
 
-## Place, cook, and collect
+I built this for my third-semester Data Structures and Applications course. I wanted to use the arrays, heaps, and linked lists I was studying in a project I could demo end to end. The result is a campus canteen app that finds a tray for your exact dish count and budget, then gives you a token to follow it through the kitchen. I learned exact-count knapsack while building the solver.
 
-1. In **Order**, find a combo and choose **Place order**. The tray gets a numbered token and joins the kitchen queue.
-2. In **Kitchen → Queue**, choose **Mark cooked** to move a ticket to **Ready**. Use **Put first** to bring a waiting ticket to the front, or **Back to queue** in **Ready** to return a ticket to the end of the queue.
-3. In **Collect**, watch your token move from its queue position to **Ready**, then choose **Collect order**. Open this view in the browser profile that placed the order.
+![The canteen menu and a ₹150 tray with Samosa locked, Poha selected, and Veg Fried Rice selected](docs/screenshots/tray-builder.png)
 
-## Run on Windows
+## Try it
 
-With GCC available on your PATH, open PowerShell in this folder and run:
+1. Set **₹150** and **3 items**. Double-click or double-tap **Samosa** to lock it. **Find my combo** adds **Poha** and **Veg Fried Rice** for a total of **₹150**. Press <kbd>Space</kbd> on a dish to lock it with the keyboard.
+2. Click **Another combo** to cycle through tied best trays. Hold it for a second or press <kbd>↓</kbd> while it’s focused to browse every affordable tray. The list loads as you scroll. Pick a row to use that tray. If the other trays are cheaper, a regular click opens the list.
+3. Click **20 items** to inspect the solver’s table. The gold cell shows **4 ways** to fill the two open slots for ₹130 after locking the ₹20 samosa.
+
+<table>
+  <thead>
+    <tr>
+      <th align="left">Combo picker</th>
+      <th align="left">Knapsack table</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td width="38%" valign="top"><a href="docs/screenshots/combo-picker.png"><img src="docs/screenshots/combo-picker.png" alt="Tray picker showing 156 affordable matches, highest totals first"></a></td>
+      <td width="62%" valign="top"><a href="docs/screenshots/knapsack-table.png"><img src="docs/screenshots/knapsack-table.png" alt="The two-dish row has four ways to reach ₹130 after locking the samosa"></a></td>
+    </tr>
+  </tbody>
+</table>
+
+## The combo solver
+
+The menu is an **array of 20 C structs**. Each entry holds a dish name, category, icon, and price. Locks and tray picks use a **bitmask** with one bit per dish. The solver sets a bit when adding a dish and checks it when reading the tray. [Menu and bitmask](src/canteen.c#L5-L31)
+
+### The min-heap checks affordability
+
+The solver subtracts the locked dishes from the budget and dish count. It puts the unlocked prices into an array, then uses `heapify()` to build a **binary min-heap** from the bottom up. `sift_down()` compares a parent with its cheaper child to restore heap order. Each `pop_min()` takes the cheapest price, moves the last entry to the root, and sifts it down.
+
+```c
+static int pop_min(int heap[], int *size) {
+    int price = heap[0];
+    --*size;
+    heap[0] = heap[*size];
+    sift_down(heap, *size, 0);
+    return price;
+}
+```
+
+The solver pops one price per open slot. With a ₹50 budget, three dishes, and a locked samosa, those prices are **₹15 and ₹25**. Adding the samosa gives a **₹60 minimum**, so the search can report the shortfall early. Building and drawing from the heap takes `O(n + k log n)` for `n` unlocked dishes and `k` open slots. [Heap functions](src/canteen.c#L119-L159)
+
+### Exact-count knapsack finds the best tray
+
+This was what I learned beyond class for the project. A **0/1 knapsack** lets each dish appear once. I added the exact dish count as a dimension, so the table counts how many ways to reach each subtotal with exactly that many dishes.
+
+```c
+const uint32_t *skip = ways_row(table, start + 1, count);
+const uint32_t *take = ways_row(table, start + 1, count - 1);
+for (int sum = 0; sum < table->columns; ++sum) {
+    current[sum] = skip[sum] + (sum >= price ? take[sum - price] : 0);
+}
+```
+
+C finds the highest reachable subtotal in the target-count row and uses the counts to recover the dish IDs. Those same counts let **Another combo** step through ties and let the picker jump to later rows in batches. The table advances in ₹5 steps on this menu because all the prices are multiples of ₹5. [Fill the table](src/canteen.c#L53-L68) · [Recover a tray](src/canteen.c#L101-L117) · [Page through matches](src/canteen.c#L161-L179)
+
+## The kitchen queue
+
+**Place order** sends the selected tray to **Kitchen → Queue** and issues a token. **Mark cooked** moves it to **Ready**. In the browser profile that placed the order, open **Collect** and choose **Collect order** once the token is ready.
+
+<table>
+  <thead>
+    <tr>
+      <th align="left">Kitchen queue</th>
+      <th align="left">Ready for pickup</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td width="61%" valign="top"><a href="docs/screenshots/kitchen-queue.png"><img src="docs/screenshots/kitchen-queue.png" alt="Two numbered kitchen tickets with Mark cooked and Put first controls"></a></td>
+      <td width="39%" valign="top"><a href="docs/screenshots/ready-for-pickup.png"><img src="docs/screenshots/ready-for-pickup.png" alt="Token #001 is Ready and can be collected from the customer view"></a></td>
+    </tr>
+  </tbody>
+</table>
+
+**Queue** and **Ready** are **doubly linked lists**. Each ticket has `previous` and `next` pointers. The lists keep a `head` and a `tail`, which makes both ends easy to update. [Order structs](src/orders.h#L34-L56)
+
+| Action | What the pointers do |
+| --- | --- |
+| **Place order** | `append()` adds the new ticket to the tail of Queue. |
+| **Mark cooked** | `unlink_order()` detaches the ticket, then `append()` adds it to Ready. |
+| **Put first** | Detach the ticket and `prepend()` it at the head of Queue. |
+| **Back to queue** | Detach the ticket from Ready and append it to the tail of Queue. |
+| **Collect order** | Detach the ticket from Ready and record it as Collected. |
+
+```c
+static void unlink_order(OrderQueue *queue, Order *order) {
+    if (order->previous != NULL) {
+        order->previous->next = order->next;
+    } else {
+        queue->head = order->next;
+    }
+    if (order->next != NULL) {
+        order->next->previous = order->previous;
+    } else {
+        queue->tail = order->previous;
+    }
+    order->previous = NULL;
+    order->next = NULL;
+    --queue->count;
+}
+```
+
+`find_order()` walks the list in `O(n)` to find a token. Once it has the node, removing or reinserting it takes `O(1)` pointer updates. SQLite saves ticket numbers, states, and positions so C can rebuild the lists after a restart. State changes are transactional, and a ticket version lets C reject an action from an out-of-date screen. [List operations](src/orders.c#L38-L85) · [Move and save an order](src/orders.c#L307-L377)
+
+## Run locally
+
+On **Windows**, clone the repo, install GCC, and run the PowerShell script from the project directory.
 
 ```powershell
 ./run.ps1
 ```
 
-Open [the local canteen](http://127.0.0.1:8765/) in your browser. Use `Ctrl+C` in PowerShell to stop the server. The script also accepts `-Port 8766` if you want a different port.
+Open [localhost:8765](http://127.0.0.1:8765/). The C17 server serves the HTML, CSS, JavaScript, and JSON API. Local orders are saved to `canteen-orders.sqlite3`. Set `CANTEEN_ORDERS_DB` to use a different database file. To demo both sides, open **Order** and **Kitchen** in separate tabs.
 
-On Linux or macOS, install the SQLite development headers and library, then build and start the server from this folder.
+<details>
+<summary>Linux or macOS</summary>
+
+Install a C compiler and the SQLite development library. Build and run from the project directory.
 
 ```sh
 cc -std=c17 -O2 -Wall -Wextra -Wpedantic src/server.c src/canteen.c src/orders.c -lsqlite3 -o canteen
 ./canteen
 ```
 
-The server saves tickets in `canteen-orders.sqlite3` in this folder. Set `CANTEEN_ORDERS_DB` to use a different database file. Keep the same file when restarting to retain ticket numbers, order status, and queue positions.
+</details>
 
-## Deploy on Vercel
+<details>
+<summary>Docker and Vercel</summary>
 
-The [live demo](https://canteen-combo-finder-dsa.vercel.app/) uses a temporary SQLite file for orders. Use the local run or the Docker volume below to keep orders across restarts.
-
-1. In Vercel, create a project and import the `canteen-combo-finder` GitHub repository. Grant Vercel access to the repository if prompted.
-2. Use the repository root and the **Container** preset. Vercel detects the root `Dockerfile`, which builds the Linux C server and bundles the frontend.
-3. Set the `PORT` environment variable to `8765` and choose **Deploy**.
-4. Open the deployment URL, lock the samosa, and try **₹150 for 3 items**. The result should include the samosa and show ₹150 total.
-
-The same server serves the page and the API from the container. To run locally in Docker, build with `docker build -t canteen-combo-finder .` and start it as follows. The named volume keeps orders across container restarts and replacements.
+Build with `docker build -t canteen-combo-finder .`. Mount a named volume to retain tickets when the container is replaced.
 
 ```sh
 docker run --rm -p 127.0.0.1:8765:8765 \
@@ -48,35 +154,8 @@ docker run --rm -p 127.0.0.1:8765:8765 \
   --mount type=volume,source=canteen-orders,target=/var/lib/canteen canteen-combo-finder
 ```
 
-## How it works
-
-1. `src/canteen.c` stores the menu in an array of C structs and solves the tray with exact-count 0/1 knapsack.
-2. `src/server.c` serves the page and returns the menu, combo and knapsack table as JSON. It listens on localhost by default. The container sets `CANTEEN_BIND_ALL=1` and uses `PORT` for the listener.
-3. `web/app.js` sends the budget, item count and locked dish IDs to C. It displays the selected tray and fetches the solver's table when the table view is open.
-4. `src/orders.c` builds the waiting and ready queues as doubly linked lists. Each ticket node links to the tickets before and after it. New orders append at the tail, and cooking moves a ticket from the waiting list to the ready list. Once a node is found, detaching and moving it take constant time. Looking up a token and rebuilding the lists from SQLite take a pass through the active tickets.
-5. SQLite saves each queue change in a transaction. The server checks the ticket's version before moving it so a click from an older view cannot repeat an action that already happened.
-
-The solver subtracts the locked dishes from the budget and item count. A dynamic programming cell counts the ways to pick an exact number of dishes at an exact subtotal from the remaining menu. For each menu item, C adds the ways that skip it to the ways that take it. Both choices advance to the next dish, so a dish can only be used once.
-
-C finds the largest reachable subtotal in the requested-count row and uses the table to recover the dish IDs. **Another combo** uses the counts to skip to the next equally priced tray in menu order. If no tray fits, C adds the cheapest available dishes to the locked subtotal to report the minimum budget.
-
-The table caps the subtotals at the available menu total. Its columns advance by the greatest common divisor of the available prices, so when every price is divisible by ₹5, it uses ₹5 steps.
-
-| Budget | Items | Result |
-| --- | --- | --- |
-| ₹150 | 3 | Samosa, Poha, and Veg Fried Rice for ₹150 |
-| ₹126 | 3 | ₹125 total with ₹1 left |
-| ₹50 | 3 | The least expensive three dishes cost ₹60 |
-
-## Artwork
-
-The stall illustration was made with the built-in image generation tool and exported to [`web/assets/stall.webp`](web/assets/stall.webp).
-
-<details>
-<summary>Image prompt</summary>
-
-Create a single clean cutout illustration for the yellow hero card of a playful indie campus canteen web app. A tiny Indian college snack kiosk seen at a slight three-quarter angle, with a scalloped strawberry-red and cream striped awning, a golden yellow counter, and dark maroon outlines. A friendly triangular samosa character with very simple dot eyes peeks over the counter with a little glass of chai and a lime drink beside it. Compact square composition, centered and fully visible, occupying most of the frame. Bright warm indie zine and food-sticker illustration, playful rounded silhouette, flat block colors with restrained risograph texture, a strong readable outline, a couple of small cream sparkles hugging the stall. Palette: cherry red, warm ivory, turmeric gold, a little mint and soft pink, espresso ink. Cheerful market-stall identity with clean forms readable at 190px wide. Isolated on a genuinely transparent background, no background shape, no frame, no lettering or typography or numbers anywhere, no watermark. One finished image, not a mockup.
+To deploy to Vercel, import the repository using the **Container** preset and set `PORT=8765`. The hosted demo uses temporary SQLite storage, so tickets can reset. Use the local app or a Docker volume for a persistent queue.
 
 </details>
 
-Bricolage Grotesque is included under the SIL Open Font License. The license is in `web/assets/bricolage-LICENSE.txt`.
+<sub>Stall artwork is bundled in <a href="web/assets/stall.webp">the app assets</a>. Bricolage Grotesque is distributed under the <a href="web/assets/bricolage-LICENSE.txt">SIL Open Font License</a>.</sub>
