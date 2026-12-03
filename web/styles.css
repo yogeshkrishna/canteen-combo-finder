@@ -391,6 +391,128 @@ input[aria-invalid="true"] {
     display: none;
 }
 
+.another-combo {
+    position: relative;
+    overflow: hidden;
+    border-color: #587b48;
+    background: #cde8bc;
+    color: #264922;
+    box-shadow: 0 2px 0 #587b48;
+    touch-action: manipulation;
+    user-select: none;
+    -webkit-touch-callout: none;
+}
+
+.another-combo:hover {
+    background: #bedfa9;
+}
+
+.another-combo:active {
+    transform: translateY(1px);
+    box-shadow: 0 1px 0 #587b48;
+}
+
+.another-combo::after {
+    position: absolute;
+    inset: auto 0 0;
+    height: 3px;
+    background: #54864a;
+    content: "";
+    pointer-events: none;
+    transform: scaleX(0);
+    transform-origin: left;
+}
+
+.another-combo.is-holding::after {
+    transform: scaleX(1);
+    transition: transform 1s linear;
+}
+
+.ticket[data-browsing] {
+    grid-template-rows: auto minmax(0, 1fr);
+}
+
+.ticket[data-browsing] .tray-icon, .ticket[data-browsing] #clear-locks, .combo-picker[hidden] {
+    display: none;
+}
+
+.combo-picker {
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr);
+    gap: 5px;
+    min-height: 0;
+    min-width: 0;
+}
+
+.combo-picker-status {
+    margin: 0;
+    color: #3e5d36;
+    font-size: 0.8rem;
+    font-weight: 700;
+    line-height: 1.2;
+}
+
+.combo-picker-scroll {
+    min-height: 0;
+    padding: 4px 6px 4px 4px;
+    overflow: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    scrollbar-color: #759663 #f1f8e7;
+    border: 1px solid #a6bc96;
+    border-radius: 10px;
+    background: #f1f8e7;
+}
+
+.combo-picker-scroll:focus-visible, .combo-choice:focus-visible {
+    outline-offset: -2px;
+}
+
+.combo-choices {
+    display: grid;
+    gap: 4px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.combo-choice {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    padding: 6px 8px;
+    border: 1px solid #d4dfc7;
+    border-radius: 7px;
+    background: #fffdf5;
+    color: var(--ink);
+    font-size: 0.84rem;
+    font-weight: 650;
+    text-align: left;
+    line-height: 1.25;
+    transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+.combo-choice:hover, .combo-choice[aria-current="true"] {
+    border-color: #81a06d;
+    background: #e2f1d3;
+}
+
+.combo-choice-dishes {
+    overflow-wrap: anywhere;
+}
+
+.combo-choice-price {
+    color: #2c5128;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+.combo-load-more {
+    margin-top: 4px;
+}
+
 .tray-icon {
     display: grid;
     place-items: center;
@@ -1187,6 +1309,8 @@ input[aria-invalid="true"] {
         padding: 8px 11px;
     }
 
+    .ticket[data-browsing] { height: clamp(125px, 28vh, 225px); }
+
     .ticket-header { padding-bottom: 4px; }
     .tray-button { min-height: 26px; padding: 2px 7px; font-size: 0.84rem; }
     .receipt-message { font-size: 0.99rem; }
@@ -1240,6 +1364,7 @@ input[aria-invalid="true"] {
     .field label { font-size: 0.88rem; }
     .money-input, .stepper, .find-button { height: 33px; min-height: 33px; }
     .ticket { min-height: 0; padding: 7px 9px; }
+    .ticket[data-browsing] { height: auto; }
     .ticket-header { padding-bottom: 4px; }
     .tray-icon { width: 24px; font-size: 0.82rem; }
 }

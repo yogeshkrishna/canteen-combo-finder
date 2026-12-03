@@ -76,16 +76,27 @@
                         <div class="ticket-actions">
                             <button class="tray-button" id="clear-locks" type="button" hidden>Clear locks</button>
                             <span class="tray-icon" aria-hidden="true">🍽️</span>
+                            <button class="tray-button" id="combo-picker-back" type="button" hidden>Back to tray</button>
                         </div>
                     </div>
-                    <div class="receipt">
+                    <div class="receipt" id="receipt">
                         <div class="receipt-summary">
                             <div id="receipt-status" role="status" aria-atomic="true">
                                 <p class="receipt-message">Double-click or double-tap to lock a dish.</p>
                             </div>
-                            <button class="tray-button" id="another-combo" type="button" hidden>Another combo</button>
+                            <button class="tray-button another-combo" id="another-combo" type="button"
+                                    aria-controls="combo-picker" aria-expanded="false" aria-describedby="combo-hold-hint"
+                                    aria-keyshortcuts="ArrowDown" title="Hold for one second to see all combos" hidden>Another combo</button>
                         </div>
+                        <span class="sr-only" id="combo-hold-hint">Hold for one second or press the down arrow to browse all matching trays.</span>
                         <ul id="tray-dishes" class="receipt-picks" aria-label="Tray dishes" hidden></ul>
+                    </div>
+                    <div class="combo-picker" id="combo-picker" hidden>
+                        <p class="combo-picker-status" id="combo-picker-status" role="status"></p>
+                        <div class="combo-picker-scroll" id="combo-picker-scroll" tabindex="0" role="region" aria-label="Matching trays">
+                            <ul class="combo-choices" id="combo-choices"></ul>
+                            <button class="tray-button combo-load-more" id="combo-load-more" type="button" hidden>Load more</button>
+                        </div>
                     </div>
                 </section>
             </section>

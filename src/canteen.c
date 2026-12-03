@@ -116,26 +116,70 @@ static uint32_t tray_at_rank(const KnapsackTable *table, const int available[],
     return items;
 }
 
-static int cheapest_items(const int available[], int available_count, int count) {
-    int prices[MENU_SIZE];
-    for (int index = 0; index < available_count; ++index) {
-        int price = menu[available[index]].price;
-        int position = index;
-        while (position > 0 && prices[position - 1] > price) {
-            prices[position] = prices[position - 1];
-            --position;
+static void sift_down(int heap[], int size, int root) {
+    for (int child = 2 * root + 1; child < size; child = 2 * root + 1) {
+        if (child + 1 < size && heap[child + 1] < heap[child]) {
+            ++child;
         }
-        prices[position] = price;
+        if (heap[root] <= heap[child]) {
+            return;
+        }
+        int price = heap[root];
+        heap[root] = heap[child];
+        heap[child] = price;
+        root = child;
     }
+}
 
+static void heapify(int heap[], int size) {
+    for (int root = size / 2 - 1; root >= 0; --root) {
+        sift_down(heap, size, root);
+    }
+}
+
+static int pop_min(int heap[], int *size) {
+    int price = heap[0];
+    --*size;
+    heap[0] = heap[*size];
+    sift_down(heap, *size, 0);
+    return price;
+}
+
+static int cheapest_items(const int available[], int available_count, int count) {
+    int heap[MENU_SIZE];
+    for (int index = 0; index < available_count; ++index) {
+        heap[index] = menu[available[index]].price;
+    }
+    heapify(heap, available_count);
     int total = 0;
     for (int index = 0; index < count; ++index) {
-        total += prices[index];
+        total += pop_min(heap, &available_count);
     }
     return total;
 }
 
-Combo find_combo(int budget, int count, uint32_t locked, uint32_t cursor, KnapsackTable *table) {
+static void fill_combo_page(const KnapsackTable *table, const int available[], int available_count,
+                            int count, int best, uint32_t locked, ComboPage *page) {
+    const uint32_t *final_row = ways_row(table, 0, count);
+    uint32_t skip = page->offset;
+    for (int sum = best; sum >= 0 && page->count < COMBO_PAGE_SIZE; --sum) {
+        if (skip >= final_row[sum]) {
+            skip -= final_row[sum];
+            continue;
+        }
+
+        for (uint32_t rank = skip; rank < final_row[sum] && page->count < COMBO_PAGE_SIZE; ++rank) {
+            page->choices[page->count++] = (ComboChoice){
+                .items = tray_at_rank(table, available, available_count, count, sum, locked, rank),
+                .total = table->locked_total + sum * table->step
+            };
+        }
+        skip = 0;
+    }
+}
+
+static Combo solve_combo(int budget, int count, uint32_t locked, uint32_t cursor,
+                         KnapsackTable *table, ComboPage *page) {
     if (table != NULL) {
         *table = (KnapsackTable){0};
     }
@@ -168,6 +212,13 @@ Combo find_combo(int budget, int count, uint32_t locked, uint32_t cursor, Knapsa
         return result;
     }
 
+    int minimum = locked_total + cheapest_items(available, available_count, remaining);
+    if (minimum > budget && table == NULL) {
+        result.status = COMBO_NO_MATCH;
+        result.minimum = minimum;
+        return result;
+    }
+
     int capacity = budget - locked_total;
     if (remaining == 0) {
         capacity = 0;
@@ -185,13 +236,16 @@ Combo find_combo(int budget, int count, uint32_t locked, uint32_t cursor, Knapsa
 
     fill_knapsack(&dp, available, available_count);
     const uint32_t *final_row = ways_row(&dp, 0, remaining);
-    int best = dp.columns - 1;
-    while (best >= 0 && final_row[best] == 0) {
-        --best;
+    int best = -1;
+    for (int sum = 0; sum < dp.columns; ++sum) {
+        if (final_row[sum] != 0) {
+            best = sum;
+        }
+        result.matches += final_row[sum];
     }
     if (best < 0) {
         result.status = COMBO_NO_MATCH;
-        result.minimum = locked_total + cheapest_items(available, available_count, remaining);
+        result.minimum = minimum;
     } else {
         uint32_t ways = final_row[best];
         uint32_t rank = cursor ? rank_after_cursor(&dp, remaining, best, locked, cursor) : 0;
@@ -200,6 +254,9 @@ Combo find_combo(int budget, int count, uint32_t locked, uint32_t cursor, Knapsa
         result.items = tray_at_rank(&dp, available, available_count, remaining, best,
                                     locked, rank % ways);
         result.more = ways > 1;
+        if (page != NULL) {
+            fill_combo_page(&dp, available, available_count, remaining, best, locked, page);
+        }
     }
 
     if (table != NULL) {
@@ -208,4 +265,13 @@ Combo find_combo(int budget, int count, uint32_t locked, uint32_t cursor, Knapsa
         free(dp.ways);
     }
     return result;
+}
+
+Combo find_combo(int budget, int count, uint32_t locked, uint32_t cursor, KnapsackTable *table) {
+    return solve_combo(budget, count, locked, cursor, table, NULL);
+}
+
+Combo find_combo_page(int budget, int count, uint32_t locked, ComboPage *page) {
+    page->count = 0;
+    return solve_combo(budget, count, locked, 0, NULL, page);
 }

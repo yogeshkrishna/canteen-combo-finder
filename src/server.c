@@ -163,11 +163,12 @@ typedef struct {
     int budget;
     int count;
     int cursor;
+    int offset;
     uint32_t locked;
 } ComboQuery;
 
-static bool read_combo_query(const char *query, ComboQuery *options) {
-    *options = (ComboQuery){.budget = -1, .count = -1};
+static bool read_combo_query(const char *query, ComboQuery *options, bool browsing) {
+    *options = (ComboQuery){.budget = -1, .count = -1, .offset = -1};
     while (query != NULL) {
         const char *end;
         if (strncmp(query, "budget=", 7) == 0 && options->budget == -1) {
@@ -182,8 +183,12 @@ static bool read_combo_query(const char *query, ComboQuery *options) {
             if (!read_item_mask(query + 7, &options->locked, &end)) {
                 return false;
             }
-        } else if (strncmp(query, "cursor=", 7) == 0 && options->cursor == 0) {
+        } else if (!browsing && strncmp(query, "cursor=", 7) == 0 && options->cursor == 0) {
             if (!read_int(query + 7, 1, MENU_MASK, &options->cursor, &end)) {
+                return false;
+            }
+        } else if (browsing && strncmp(query, "offset=", 7) == 0 && options->offset == -1) {
+            if (!read_int(query + 7, 0, MENU_MASK, &options->offset, &end)) {
                 return false;
             }
         } else {
@@ -234,9 +239,23 @@ static void send_knapsack(Socket socket, const KnapsackTable *table, const Combo
     free(json);
 }
 
+static size_t append_item_list(char *json, size_t capacity, uint32_t items) {
+    size_t length = 0;
+    json[length++] = '[';
+    const char *separator = "";
+    for (int id = 0; id < MENU_SIZE; ++id) {
+        if (items & item_bit(id)) {
+            length += (size_t)snprintf(json + length, capacity - length, "%s%d", separator, id);
+            separator = ",";
+        }
+    }
+    memcpy(json + length, "]", 2);
+    return length + 1;
+}
+
 static void send_combo(Socket socket, const char *query, bool include_table) {
     ComboQuery options;
-    if (!read_combo_query(query, &options)) {
+    if (!read_combo_query(query, &options, false)) {
         send_json(socket, "400 Bad Request", "{\"error\":\"Invalid budget, item count, or locked item IDs.\"}");
         return;
     }
@@ -256,17 +275,12 @@ static void send_combo(Socket socket, const char *query, bool include_table) {
 
     char json[256];
     if (combo.status == COMBO_FOUND) {
-        int length = snprintf(json, sizeof json,
-            "{\"found\":true,\"total\":%d,\"left\":%d,\"more\":%s,\"cursor\":%u,\"ids\":[",
-            combo.total, options.budget - combo.total, combo.more ? "true" : "false", (unsigned)combo.items);
-        const char *separator = "";
-        for (int id = 0; id < MENU_SIZE; ++id) {
-            if (combo.items & item_bit(id)) {
-                length += snprintf(json + length, sizeof json - (size_t)length, "%s%d", separator, id);
-                separator = ",";
-            }
-        }
-        memcpy(json + length, "]}", 3);
+        size_t length = (size_t)snprintf(json, sizeof json,
+            "{\"found\":true,\"total\":%d,\"left\":%d,\"more\":%s,\"matches\":%u,\"cursor\":%u,\"ids\":",
+            combo.total, options.budget - combo.total, combo.more ? "true" : "false",
+            (unsigned)combo.matches, (unsigned)combo.items);
+        length += append_item_list(json + length, sizeof json - length, combo.items);
+        memcpy(json + length, "}", 2);
     } else if (combo.status == COMBO_LOCK_COUNT) {
         snprintf(json, sizeof json, "{\"found\":false,\"reason\":\"locked-count\",\"lockedCount\":%d}",
             combo.locked_count);
@@ -276,6 +290,36 @@ static void send_combo(Socket socket, const char *query, bool include_table) {
     } else {
         snprintf(json, sizeof json, "{\"found\":false,\"minimum\":%d}", combo.minimum);
     }
+    send_json(socket, "200 OK", json);
+}
+
+static void send_combo_page(Socket socket, const char *query) {
+    ComboQuery options;
+    if (!read_combo_query(query, &options, true)) {
+        send_json(socket, "400 Bad Request", "{\"error\":\"Invalid combo list request.\"}");
+        return;
+    }
+
+    ComboPage page = {.offset = options.offset < 0 ? 0 : (uint32_t)options.offset};
+    Combo combo = find_combo_page(options.budget, options.count, options.locked, &page);
+    if (combo.status == COMBO_OUT_OF_MEMORY) {
+        send_json(socket, "500 Internal Server Error", "{\"error\":\"Cannot calculate the combos.\"}");
+        return;
+    }
+
+    // Each choice contains its price, mask and at most twenty two-digit dish IDs.
+    char json[64 + COMBO_PAGE_SIZE * 128];
+    size_t length = (size_t)snprintf(json, sizeof json,
+        "{\"matches\":%u,\"choices\":[", (unsigned)combo.matches);
+    for (int index = 0; index < page.count; ++index) {
+        const ComboChoice *choice = &page.choices[index];
+        length += (size_t)snprintf(json + length, sizeof json - length,
+            "%s{\"total\":%d,\"cursor\":%u,\"ids\":", index == 0 ? "" : ",",
+            choice->total, (unsigned)choice->items);
+        length += append_item_list(json + length, sizeof json - length, choice->items);
+        json[length++] = '}';
+    }
+    memcpy(json + length, "]}", 3);
     send_json(socket, "200 OK", json);
 }
 
@@ -350,17 +394,11 @@ static bool has_order_header(const char *line) {
 
 static size_t append_ticket_json(char *json, size_t capacity, const Order *order, size_t position) {
     size_t length = (size_t)snprintf(json, capacity,
-        "{\"token\":%d,\"version\":%d,\"total\":%d,\"position\":%zu,\"items\":[",
+        "{\"token\":%d,\"version\":%d,\"total\":%d,\"position\":%zu,\"items\":",
         order->token, order->version, order->total, position);
-    const char *separator = "";
-    for (int id = 0; id < MENU_SIZE; ++id) {
-        if (order->items & item_bit(id)) {
-            length += (size_t)snprintf(json + length, capacity - length, "%s%d", separator, id);
-            separator = ",";
-        }
-    }
-    memcpy(json + length, "]}", 3);
-    return length + 2;
+    length += append_item_list(json + length, capacity - length, order->items);
+    memcpy(json + length, "}", 2);
+    return length + 1;
 }
 
 static void send_order_error(Socket socket, OrderResult result) {
@@ -529,6 +567,10 @@ static void handle_request(Socket socket, OrderStore *orders) {
     }
     if (strcmp(path, "/api/combo") == 0) {
         send_combo(socket, query, false);
+        return;
+    }
+    if (strcmp(path, "/api/combos") == 0) {
+        send_combo_page(socket, query);
         return;
     }
     if (strcmp(path, "/api/knapsack") == 0) {

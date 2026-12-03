@@ -29,10 +29,19 @@ const knapsackStatus = document.querySelector("#knapsack-status");
 const knapsackScroll = document.querySelector("#knapsack-scroll");
 const knapsackKey = document.querySelector("#knapsack-key");
 const ticket = document.querySelector("#ticket");
+const ticketHeading = document.querySelector("#ticket-heading");
+const receipt = document.querySelector("#receipt");
 const receiptStatus = document.querySelector("#receipt-status");
 const trayDishes = document.querySelector("#tray-dishes");
 const clearLocks = document.querySelector("#clear-locks");
 const anotherCombo = document.querySelector("#another-combo");
+const comboPicker = document.querySelector("#combo-picker");
+const comboPickerBack = document.querySelector("#combo-picker-back");
+const comboPickerStatus = document.querySelector("#combo-picker-status");
+const comboPickerScroll = document.querySelector("#combo-picker-scroll");
+const comboChoices = document.querySelector("#combo-choices");
+const comboLoadMore = document.querySelector("#combo-load-more");
+const comboHoldTime = 1000;
 
 const formatter = new Intl.NumberFormat("en-IN");
 const rupees = (amount) => `₹${formatter.format(amount)}`;
@@ -46,6 +55,9 @@ let search;
 let menuRequest;
 let currentCombo;
 let knapsackRequest;
+let picker;
+let comboHold;
+let suppressTrayClick = false;
 
 function node(tag, className, content) {
     const element = document.createElement(tag);
@@ -199,8 +211,8 @@ function paintPicks(reveal = false) {
     trayDishes.classList.toggle("compact-picks", ids.length > 3);
     trayDishes.replaceChildren(...ids.map(trayPick));
     clearLocks.hidden = locked.size < 2;
-    anotherCombo.hidden = !currentCombo?.more;
-    placeButton.hidden = currentCombo === undefined;
+    anotherCombo.hidden = !(currentCombo?.more || currentCombo?.matches > 1);
+    placeButton.hidden = !currentCombo || Boolean(picker);
 
     if (reveal && ids.length && !selectedStalls.has(currentStall)) {
         switchStall(rows.get(ids[0]).item.category);
@@ -247,6 +259,123 @@ function comboParams(budget, count) {
         params.set("locked", [...locked].join(","));
     }
     return params;
+}
+
+function stopComboHold() {
+    window.clearTimeout(comboHold?.timer);
+    comboHold = undefined;
+    anotherCombo.classList.remove("is-holding");
+}
+
+function closeComboPicker(restoreFocus = false) {
+    stopComboHold();
+    if (!picker) {
+        return;
+    }
+    picker.controller.abort();
+    picker = undefined;
+    comboPicker.hidden = true;
+    comboPickerBack.hidden = true;
+    receipt.hidden = false;
+    ticket.removeAttribute("data-browsing");
+    ticketHeading.textContent = "On your tray";
+    anotherCombo.setAttribute("aria-expanded", "false");
+    placeButton.hidden = !currentCombo;
+    comboChoices.replaceChildren();
+    if (restoreFocus) {
+        anotherCombo.focus({ preventScroll: true });
+    }
+}
+
+function comboChoiceRow(choice) {
+    const row = node("li", "combo-choice-row");
+    const button = node("button", "combo-choice");
+    button.type = "button";
+    if (choice.cursor === currentCombo.cursor) {
+        button.setAttribute("aria-current", "true");
+    }
+    const names = choice.ids.map((id) => rows.get(id).item.name).join(" · ");
+    button.append(node("span", "combo-choice-dishes", names),
+        node("strong", "combo-choice-price", rupees(choice.total)));
+    button.addEventListener("click", () => {
+        const { budget } = picker;
+        const { matches, more } = currentCombo;
+        showCombo({ ...choice, left: budget - choice.total, matches, more });
+        closeComboPicker(true);
+    });
+    row.append(button);
+    return row;
+}
+
+async function loadComboPage() {
+    const active = picker;
+    if (!active || active.loading || active.offset >= active.matches) {
+        return;
+    }
+    active.loading = true;
+    comboLoadMore.setAttribute("aria-disabled", "true");
+    comboLoadMore.textContent = "Loading…";
+    const params = new URLSearchParams(active.params);
+    params.set("offset", active.offset);
+    try {
+        const page = await fetchJson(`/api/combos?${params}`, { signal: active.controller.signal });
+        if (active.controller.signal.aborted) {
+            return;
+        }
+        if (page.matches !== active.matches || !page.choices.length) {
+            throw new Error("The matching trays changed");
+        }
+        const added = page.choices.map(comboChoiceRow);
+        comboChoices.append(...added);
+        active.offset += added.length;
+        active.failed = false;
+        comboPickerStatus.textContent = `${formatter.format(active.matches)} matches`;
+        if (document.activeElement === comboLoadMore) {
+            added[0].firstElementChild.focus();
+        }
+        comboLoadMore.hidden = active.offset >= active.matches;
+        comboLoadMore.textContent = "Load more";
+    } catch {
+        if (!active.controller.signal.aborted) {
+            active.failed = true;
+            comboPickerStatus.textContent = active.offset ? "Couldn’t load more combos." : "Couldn’t load combos.";
+            comboLoadMore.hidden = false;
+            comboLoadMore.textContent = "Try again";
+        }
+    } finally {
+        if (picker === active) {
+            active.loading = false;
+            comboLoadMore.removeAttribute("aria-disabled");
+        }
+    }
+}
+
+function openComboPicker() {
+    if (picker || search || placeButton.disabled || !(currentCombo?.matches > 1)) {
+        return;
+    }
+    const budget = readBudget();
+    picker = {
+        budget,
+        params: comboParams(budget, readCount()),
+        controller: new AbortController(),
+        matches: currentCombo.matches,
+        offset: 0,
+        loading: false,
+        failed: false
+    };
+    ticket.setAttribute("data-browsing", "");
+    ticketHeading.textContent = "Choose a combo";
+    anotherCombo.setAttribute("aria-expanded", "true");
+    receipt.hidden = true;
+    placeButton.hidden = true;
+    comboPicker.hidden = false;
+    comboPickerBack.hidden = false;
+    comboLoadMore.hidden = true;
+    comboPickerStatus.textContent = "Loading combos…";
+    comboPickerScroll.scrollTop = 0;
+    comboPickerScroll.focus({ preventScroll: true });
+    loadComboPage();
 }
 
 function showKnapsackStatus(message) {
@@ -423,6 +552,7 @@ function updateStepper() {
 
 function resetResult(input) {
     input?.removeAttribute("aria-invalid");
+    closeComboPicker();
     if (search) {
         search.abort();
         search = undefined;
@@ -472,6 +602,7 @@ async function findCombo(cursor = 0) {
         return;
     }
 
+    closeComboPicker();
     const params = comboParams(budget, count);
     if (cursor) {
         params.set("cursor", cursor);
@@ -540,11 +671,75 @@ clearLocks.addEventListener("click", () => {
     resetResult();
     findButton.focus({ preventScroll: true });
 });
+ticket.addEventListener("pointerdown", () => {
+    suppressTrayClick = false;
+}, true);
+ticket.addEventListener("click", (event) => {
+    if (suppressTrayClick && event.detail > 0) {
+        suppressTrayClick = false;
+        event.preventDefault();
+        event.stopPropagation();
+    }
+}, true);
+anotherCombo.addEventListener("pointerdown", (event) => {
+    if (!event.isPrimary || event.button !== 0 || search || placeButton.disabled || !(currentCombo?.matches > 1)) {
+        return;
+    }
+    anotherCombo.setPointerCapture(event.pointerId);
+    comboHold = {
+        id: event.pointerId,
+        x: event.clientX,
+        y: event.clientY,
+        timer: window.setTimeout(() => {
+            suppressTrayClick = true;
+            stopComboHold();
+            openComboPicker();
+        }, comboHoldTime)
+    };
+    anotherCombo.classList.add("is-holding");
+});
+anotherCombo.addEventListener("pointermove", (event) => {
+    if (comboHold?.id === event.pointerId && Math.hypot(event.clientX - comboHold.x, event.clientY - comboHold.y) > 9) {
+        suppressTrayClick = true;
+        stopComboHold();
+    }
+});
+for (const event of ["pointerup", "pointercancel", "lostpointercapture"]) {
+    anotherCombo.addEventListener(event, (pointer) => {
+        if (comboHold?.id === pointer.pointerId) {
+            stopComboHold();
+        }
+    });
+}
+window.addEventListener("blur", stopComboHold);
+anotherCombo.addEventListener("contextmenu", (event) => event.preventDefault());
 anotherCombo.addEventListener("click", () => {
     if (currentCombo?.more) {
         findCombo(currentCombo.cursor);
+    } else {
+        openComboPicker();
     }
 });
+anotherCombo.addEventListener("keydown", (event) => {
+    if (event.key === "ArrowDown") {
+        event.preventDefault();
+        openComboPicker();
+    }
+});
+ticket.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && picker) {
+        event.preventDefault();
+        closeComboPicker(true);
+    }
+});
+comboPickerBack.addEventListener("click", () => closeComboPicker(true));
+comboLoadMore.addEventListener("click", loadComboPage);
+comboPickerScroll.addEventListener("scroll", () => {
+    const { scrollHeight, scrollTop, clientHeight } = comboPickerScroll;
+    if (picker && !picker.failed && scrollHeight - scrollTop - clientHeight < 64) {
+        loadComboPage();
+    }
+}, { passive: true });
 updateStepper();
 setupOrders({
     node, rupees, fetchJson, loadMenu, placeButton,
