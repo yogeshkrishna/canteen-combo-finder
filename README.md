@@ -15,6 +15,8 @@
 
 I built this for my third-semester Data Structures and Applications course. I wanted to use the arrays, heaps, and linked lists I was studying in a project I could demo end to end. The result is a campus canteen app that finds a tray for your exact dish count and budget, then gives you a token to follow it through the kitchen. I learned exact-count knapsack while building the solver.
 
+The EL submission includes the [project poster (PDF)](docs/canteen-combo-finder-poster.pdf) and [report (DOCX)](docs/canteen-combo-finder-el-report.docx).
+
 ![The canteen menu and a ₹150 tray with Samosa locked, Poha selected, and Veg Fried Rice selected](docs/screenshots/tray-builder.png)
 
 ## Try it
